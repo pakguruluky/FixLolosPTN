@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Siswa, AppSettings } from './types';
-import { initDB, getSettings } from './services/api';
+import { initDB, getSettings, subscribeSettingsRealtime, flushCloudSync, syncFirebaseInitial } from './services/api';
 import { runCalculationUnitTests } from './lib/calc.test';
 import { LandingPage } from './components/LandingPage';
 import { AuthModal } from './components/AuthModal';
@@ -56,6 +56,22 @@ export default function App() {
     };
 
     startup();
+
+    const unsubSettings = subscribeSettingsRealtime((liveSettings) => {
+      setSettings(liveSettings);
+    });
+
+    const handleOnline = () => {
+      flushCloudSync()
+        .then(() => syncFirebaseInitial())
+        .catch(() => {});
+    };
+    window.addEventListener('online', handleOnline);
+
+    return () => {
+      unsubSettings();
+      window.removeEventListener('online', handleOnline);
+    };
   }, []);
 
   // Sync dark mode class to <html>

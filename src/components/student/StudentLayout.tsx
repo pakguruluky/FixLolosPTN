@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { Siswa, AppSettings } from '../../types';
 import { checkAkses } from '../../lib/calc';
+import { subscribeStudentRealtime } from '../../services/api';
 import { AccessExpiredOverlay } from './AccessExpiredOverlay';
 import { StudentDashboard } from './StudentDashboard';
 import { SNBPRapor } from './SNBPRapor';
@@ -69,6 +70,16 @@ export const StudentLayout: React.FC<StudentLayoutProps> = ({
     const interval = setInterval(updateTime, 1000);
     return () => clearInterval(interval);
   }, []);
+
+  useEffect(() => {
+    setSiswa(initialSiswa);
+    const unsub = subscribeStudentRealtime(initialSiswa.nis, {
+      onSiswaUpdate: (updated) => {
+        setSiswa(updated);
+      },
+    });
+    return () => unsub();
+  }, [initialSiswa.nis]);
 
   const aksesCheck = checkAkses(siswa);
 

@@ -63,6 +63,10 @@ import {
   checkFirebaseConnection,
   getFirestoreSyncStatus,
   resetFirestoreSyncStatus,
+  subscribeToDoc,
+  subscribeToCollection,
+  flushPendingFirebaseWrites,
+  getPendingWriteCount,
   FirestoreSyncStatus,
 } from './firebaseDb';
 
@@ -116,7 +120,25 @@ export function initDB(): void {
     } catch {}
   }
   if (!localStorage.getItem(K_CABANG)) save(K_CABANG, DEFAULT_CABANG);
-  if (!localStorage.getItem(K_MODUL)) save(K_MODUL, SAMPLE_MODUL);
+  if (!localStorage.getItem(K_MODUL)) {
+    save(K_MODUL, SAMPLE_MODUL);
+  } else {
+    try {
+      const moduls = load<Modul[]>(K_MODUL, SAMPLE_MODUL);
+      let changed = false;
+      const updated = moduls.map((m) => {
+        if (m.judul?.includes('Literasi Bahasa Indonesia') || m.judul?.includes('Literasi dalam Bahasa Indonesia')) {
+          changed = true;
+          return {
+            ...m,
+            judul: m.judul.replace(/Literasi (dalam )?Bahasa Indonesia/gi, 'Literasi Ilmu Pengetahuan'),
+          };
+        }
+        return m;
+      });
+      if (changed) save(K_MODUL, updated);
+    } catch {}
+  }
   if (!localStorage.getItem(K_PTN_SNBP)) save(K_PTN_SNBP, DATA_PTN_SNBP);
   if (!localStorage.getItem(K_PTN_SNBT)) save(K_PTN_SNBT, DATA_PTN_SNBT);
   if (!localStorage.getItem(K_SISWA)) save(K_SISWA, []);
@@ -170,6 +192,9 @@ export async function syncFirebaseInitial(): Promise<void> {
       return;
     }
 
+    // Kirim perubahan lokal yang sempat tertunda terlebih dahulu
+    await flushPendingFirebaseWrites();
+
     if (settingsRes.data) {
       const normalized = { ...settingsRes.data };
       if (normalized.NAMA_LEMBAGA === 'Bimbel Prestasi Indonesia' || !normalized.NAMA_LEMBAGA) {
@@ -194,11 +219,46 @@ export async function syncFirebaseInitial(): Promise<void> {
     const modulRes = await fsGetCollectionWithStatus<Modul>('modul');
     if (modulRes.ok) {
       if (modulRes.items && modulRes.items.length > 0) {
-        save(K_MODUL, modulRes.items);
+        const normalizedModuls: Modul[] = [];
+        for (const m of modulRes.items) {
+          if (m.judul?.includes('Literasi Bahasa Indonesia') || m.judul?.includes('Literasi dalam Bahasa Indonesia')) {
+            const fixed = {
+              ...m,
+              judul: m.judul.replace(/Literasi (dalam )?Bahasa Indonesia/gi, 'Literasi Ilmu Pengetahuan'),
+            };
+            normalizedModuls.push(fixed);
+            await fsSetDoc('modul', fixed.id, fixed);
+          } else {
+            normalizedModuls.push(m);
+          }
+        }
+        save(K_MODUL, normalizedModuls);
       } else {
         const localModul = load<Modul[]>(K_MODUL, SAMPLE_MODUL);
         for (const m of localModul) {
           await fsSetDoc('modul', m.id, m);
+        }
+      }
+    }
+
+    // 4. Sinkronisasi Cabang & Token
+    const cabangRes = await fsGetDocWithStatus<{ items: Cabang[] }>('cabang', 'list_cabang');
+    if (cabangRes.ok) {
+      if (cabangRes.data && Array.isArray(cabangRes.data.items) && cabangRes.data.items.length > 0) {
+        save(K_CABANG, cabangRes.data.items);
+      } else {
+        await fsSetDoc('cabang', 'list_cabang', { items: load<Cabang[]>(K_CABANG, DEFAULT_CABANG) });
+      }
+    }
+
+    const tokenRes = await fsGetDocWithStatus<{ items: TokenDaftar[] }>('tokens', 'all_tokens');
+    if (tokenRes.ok) {
+      if (tokenRes.data && Array.isArray(tokenRes.data.items)) {
+        save(K_TOKENS, tokenRes.data.items);
+      } else {
+        const localTokens = load<TokenDaftar[]>(K_TOKENS, []);
+        if (localTokens.length > 0) {
+          await fsSetDoc('tokens', 'all_tokens', { items: localTokens });
         }
       }
     }
@@ -212,6 +272,7 @@ export async function getFirebaseStatus(): Promise<{
   permissionDenied: boolean;
   status: FirestoreSyncStatus;
   projectId: string;
+  pendingCount: number;
 }> {
   resetFirestoreSyncStatus();
   const connected = await checkFirebaseConnection();
@@ -221,6 +282,7 @@ export async function getFirebaseStatus(): Promise<{
     permissionDenied: status === 'permission_denied',
     status,
     projectId: 'fixlolosptn',
+    pendingCount: getPendingWriteCount(),
   };
 }
 
@@ -302,7 +364,7 @@ export async function addCabang(nama: string): Promise<Cabang[]> {
   if (!list.some((c) => c.nama_cabang === formatted)) {
     list.push({ nama_cabang: formatted });
     save(K_CABANG, list);
-    fsSetDoc('cabang', 'list_cabang', { items: list }).catch(() => {});
+    await fsSetDoc('cabang', 'list_cabang', { items: list });
     await addLog('ADMIN', 'ADMIN', 'TAMBAH_CABANG', `Menambahkan cabang ${formatted}`);
   }
   return list;
@@ -312,7 +374,7 @@ export async function deleteCabang(nama: string): Promise<Cabang[]> {
   let list = load<Cabang[]>(K_CABANG, DEFAULT_CABANG);
   list = list.filter((c) => c.nama_cabang !== nama);
   save(K_CABANG, list);
-  fsSetDoc('cabang', 'list_cabang', { items: list }).catch(() => {});
+  await fsSetDoc('cabang', 'list_cabang', { items: list });
   await addLog('ADMIN', 'ADMIN', 'HAPUS_CABANG', `Menghapus cabang ${nama}`);
   return list;
 }
@@ -324,7 +386,7 @@ export async function updateCabang(oldNama: string, newNama: string): Promise<Ca
   if (idx !== -1 && formattedNew) {
     list[idx].nama_cabang = formattedNew;
     save(K_CABANG, list);
-    fsSetDoc('cabang', 'list_cabang', { items: list }).catch(() => {});
+    await fsSetDoc('cabang', 'list_cabang', { items: list });
     await addLog('ADMIN', 'ADMIN', 'UPDATE_CABANG', `Mengubah nama cabang ${oldNama} menjadi ${formattedNew}`);
   }
   return list;
@@ -350,7 +412,7 @@ export async function saveSetting(key: keyof AppSettings, val: string): Promise<
   const settings = load<AppSettings>(K_SETTINGS, DEFAULT_SETTINGS);
   (settings as any)[key] = val;
   save(K_SETTINGS, settings);
-  fsSetDoc('settings', 'app_settings', settings).catch(() => {});
+  await fsSetDoc('settings', 'app_settings', settings);
   await addLog('ADMIN', 'ADMIN', 'UPDATE_SETTINGS', `Mengubah pengaturan ${key} = ${val}`);
   return settings;
 }
@@ -1082,7 +1144,13 @@ export async function saveTKA(data: TKAData): Promise<void> {
 export async function getTKA(nis: string): Promise<TKAData | null> {
   try {
     const cloud = await fsGetDoc<TKAData>('nilai_tka', nis);
-    if (cloud) return cloud;
+    if (cloud) {
+      let list = load<TKAData[]>(K_TKA, []);
+      list = list.filter((t) => t.nis !== nis);
+      list.push(cloud);
+      save(K_TKA, list);
+      return cloud;
+    }
   } catch {}
   const list = load<TKAData[]>(K_TKA, []);
   return list.find((t) => t.nis === nis) || null;
@@ -1110,7 +1178,13 @@ export async function savePrestasi(nis: string, prestasiList: Prestasi[]): Promi
 export async function getPrestasi(nis: string): Promise<Prestasi[]> {
   try {
     const cloud = await fsGetDoc<{ items: Prestasi[] }>('prestasi', nis);
-    if (cloud && Array.isArray(cloud.items)) return cloud.items;
+    if (cloud && Array.isArray(cloud.items)) {
+      let list = load<Prestasi[]>(K_PRESTASI, []);
+      list = list.filter((p) => p.nis !== nis);
+      list.push(...cloud.items);
+      save(K_PRESTASI, list);
+      return cloud.items;
+    }
   } catch {}
   const list = load<Prestasi[]>(K_PRESTASI, []);
   return list.filter((p) => p.nis === nis);
@@ -1130,7 +1204,13 @@ export async function saveTambahan(data: Tambahan): Promise<void> {
 export async function getTambahan(nis: string): Promise<Tambahan | null> {
   try {
     const cloud = await fsGetDoc<Tambahan>('nilai_tambahan', nis);
-    if (cloud) return cloud;
+    if (cloud) {
+      let list = load<Tambahan[]>(K_TAMBAHAN, []);
+      list = list.filter((t) => t.nis !== nis);
+      list.push(cloud);
+      save(K_TAMBAHAN, list);
+      return cloud;
+    }
   } catch {}
   const list = load<Tambahan[]>(K_TAMBAHAN, []);
   return list.find((t) => t.nis === nis) || null;
@@ -1165,7 +1245,13 @@ export async function savePilihanPTN(nis: string, pilihanList: PilihanPTNSNBP[])
 export async function getPilihanPTN(nis: string): Promise<PilihanPTNSNBP[]> {
   try {
     const cloud = await fsGetDoc<{ items: PilihanPTNSNBP[] }>('pilihan_snbp', nis);
-    if (cloud && Array.isArray(cloud.items) && cloud.items.length > 0) return cloud.items;
+    if (cloud && Array.isArray(cloud.items) && cloud.items.length > 0) {
+      let list = load<PilihanPTNSNBP[]>(K_PILIHAN_SNBP, []);
+      list = list.filter((p) => p.nis !== nis);
+      list.push(...cloud.items);
+      save(K_PILIHAN_SNBP, list);
+      return cloud.items;
+    }
   } catch {}
   const list = load<PilihanPTNSNBP[]>(K_PILIHAN_SNBP, []);
   const found = list.filter((p) => p.nis === nis);
@@ -1275,6 +1361,10 @@ export async function getTOData(nis: string): Promise<TOData[]> {
     const cloud = await fsGetDoc<{ items: TOData[] }>('to_data', nis);
     if (cloud && Array.isArray(cloud.items) && cloud.items.length > 0) {
       cloud.items.sort((a, b) => a.to_ke - b.to_ke);
+      let list = load<TOData[]>(K_TO, []);
+      list = list.filter((t) => t.nis !== nis);
+      list.push(...cloud.items);
+      save(K_TO, list);
       return cloud.items;
     }
   } catch {}
@@ -1310,7 +1400,13 @@ export async function savePilihanSNBT(nis: string, pilihanList: PilihanPTNSNBT[]
 export async function getPilihanSNBT(nis: string): Promise<PilihanPTNSNBT[]> {
   try {
     const cloud = await fsGetDoc<{ items: PilihanPTNSNBT[] }>('pilihan_snbt', nis);
-    if (cloud && Array.isArray(cloud.items) && cloud.items.length > 0) return cloud.items;
+    if (cloud && Array.isArray(cloud.items) && cloud.items.length > 0) {
+      let list = load<PilihanPTNSNBT[]>(K_PILIHAN_SNBT, []);
+      list = list.filter((p) => p.nis !== nis);
+      list.push(...cloud.items);
+      save(K_PILIHAN_SNBT, list);
+      return cloud.items;
+    }
   } catch {}
   const list = load<PilihanPTNSNBT[]>(K_PILIHAN_SNBT, []);
   const found = list.filter((p) => p.nis === nis);
@@ -1331,7 +1427,10 @@ export async function recalcSkorSNBTForSiswa(nis: string): Promise<void> {
       changed = true;
     }
   });
-  if (changed) save(K_TO, list);
+  if (changed) {
+    save(K_TO, list);
+    await fsSetDoc('to_data', nis, { items: list.filter((t) => t.nis === nis) });
+  }
 }
 
 export async function getAnalisaSNBT(nis: string) {
@@ -1615,4 +1714,171 @@ export async function importFromGoogleSheetsJSON(jsonStr: string): Promise<{ suc
   } catch (e) {
     return { success: false, message: `Format data tidak valid: ${(e as Error).message}` };
   }
+}
+
+// ------------------------------------------
+// 12. REAL-TIME FIRESTORE LISTENERS (onSnapshot)
+// ------------------------------------------
+export function subscribeSettingsRealtime(callback: (settings: AppSettings) => void): () => void {
+  return subscribeToDoc<AppSettings>('settings', 'app_settings', (cloud) => {
+    if (!cloud) return;
+    const normalized = { ...cloud };
+    if (normalized.NAMA_LEMBAGA === 'Bimbel Prestasi Indonesia' || !normalized.NAMA_LEMBAGA) {
+      normalized.NAMA_LEMBAGA = 'FixLolosPTN';
+    }
+    save(K_SETTINGS, normalized);
+    callback(normalized);
+  });
+}
+
+export function subscribeStudentRealtime(
+  nis: string,
+  callbacks: {
+    onSiswaUpdate?: (siswa: Siswa) => void;
+    onDataUpdate?: () => void;
+  }
+): () => void {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const triggerDataUpdate = () => {
+    if (!callbacks.onDataUpdate) return;
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => {
+      callbacks.onDataUpdate?.();
+    }, 150);
+  };
+
+  const unsubs = [
+    subscribeToDoc<Siswa>('siswa', nis, (cloudSiswa) => {
+      if (!cloudSiswa) return;
+      const list = load<Siswa[]>(K_SISWA, []);
+      const idx = list.findIndex((s) => s.nis === nis);
+      if (idx !== -1) list[idx] = cloudSiswa;
+      else list.push(cloudSiswa);
+      save(K_SISWA, list);
+      callbacks.onSiswaUpdate?.(cloudSiswa);
+    }),
+    subscribeToDoc<{ items: NilaiRapor[] }>('nilai_rapor', nis, (cloud) => {
+      if (cloud && Array.isArray(cloud.items)) {
+        const list = load<NilaiRapor[]>(K_RAPOR, []).filter((r) => r.nis !== nis);
+        list.push(...cloud.items);
+        save(K_RAPOR, list);
+        triggerDataUpdate();
+      }
+    }),
+    subscribeToDoc<TKAData>('nilai_tka', nis, (cloud) => {
+      if (cloud) {
+        const list = load<TKAData[]>(K_TKA, []).filter((t) => t.nis !== nis);
+        list.push(cloud);
+        save(K_TKA, list);
+        triggerDataUpdate();
+      }
+    }),
+    subscribeToDoc<{ items: Prestasi[] }>('prestasi', nis, (cloud) => {
+      if (cloud && Array.isArray(cloud.items)) {
+        const list = load<Prestasi[]>(K_PRESTASI, []).filter((p) => p.nis !== nis);
+        list.push(...cloud.items);
+        save(K_PRESTASI, list);
+        triggerDataUpdate();
+      }
+    }),
+    subscribeToDoc<Tambahan>('nilai_tambahan', nis, (cloud) => {
+      if (cloud) {
+        const list = load<Tambahan[]>(K_TAMBAHAN, []).filter((t) => t.nis !== nis);
+        list.push(cloud);
+        save(K_TAMBAHAN, list);
+        triggerDataUpdate();
+      }
+    }),
+    subscribeToDoc<{ items: PilihanPTNSNBP[] }>('pilihan_snbp', nis, (cloud) => {
+      if (cloud && Array.isArray(cloud.items)) {
+        const list = load<PilihanPTNSNBP[]>(K_PILIHAN_SNBP, []).filter((p) => p.nis !== nis);
+        list.push(...cloud.items);
+        save(K_PILIHAN_SNBP, list);
+        triggerDataUpdate();
+      }
+    }),
+    subscribeToDoc<{ items: TOData[] }>('to_data', nis, (cloud) => {
+      if (cloud && Array.isArray(cloud.items)) {
+        const list = load<TOData[]>(K_TO, []).filter((t) => t.nis !== nis);
+        list.push(...cloud.items);
+        save(K_TO, list);
+        triggerDataUpdate();
+      }
+    }),
+    subscribeToDoc<{ items: PilihanPTNSNBT[] }>('pilihan_snbt', nis, (cloud) => {
+      if (cloud && Array.isArray(cloud.items)) {
+        const list = load<PilihanPTNSNBT[]>(K_PILIHAN_SNBT, []).filter((p) => p.nis !== nis);
+        list.push(...cloud.items);
+        save(K_PILIHAN_SNBT, list);
+        triggerDataUpdate();
+      }
+    }),
+  ];
+
+  return () => {
+    if (timer) clearTimeout(timer);
+    unsubs.forEach((u) => u());
+  };
+}
+
+export function subscribeAdminRealtime(onUpdate: () => void): () => void {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const trigger = () => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => {
+      onUpdate();
+    }, 200);
+  };
+
+  const unsubs = [
+    subscribeToCollection<Siswa>('siswa', (items) => {
+      if (items && items.length > 0) {
+        const realSiswa = items.filter(
+          (s) => !['USR2027001', 'USR2027002', 'USR2027003'].includes(s.nis)
+        );
+        save(K_SISWA, realSiswa);
+        trigger();
+      }
+    }),
+    subscribeToCollection<Modul>('modul', (items) => {
+      if (items && items.length > 0) {
+        save(K_MODUL, items);
+        trigger();
+      }
+    }),
+    subscribeToCollection<HistoryLog>('logs', (items) => {
+      if (items && items.length > 0) {
+        items.sort((a, b) => b.id.localeCompare(a.id));
+        save(K_LOG, items.slice(0, 500));
+        trigger();
+      }
+    }),
+    subscribeToDoc<{ items: Cabang[] }>('cabang', 'list_cabang', (cloud) => {
+      if (cloud && Array.isArray(cloud.items) && cloud.items.length > 0) {
+        save(K_CABANG, cloud.items);
+        trigger();
+      }
+    }),
+    subscribeToDoc<{ items: TokenDaftar[] }>('tokens', 'all_tokens', (cloud) => {
+      if (cloud && Array.isArray(cloud.items)) {
+        save(K_TOKENS, cloud.items);
+        trigger();
+      }
+    }),
+    subscribeToDoc<AppSettings>('settings', 'app_settings', (cloud) => {
+      if (cloud) {
+        save(K_SETTINGS, cloud);
+        trigger();
+      }
+    }),
+  ];
+
+  return () => {
+    if (timer) clearTimeout(timer);
+    unsubs.forEach((u) => u());
+  };
+}
+
+export async function flushCloudSync(): Promise<number> {
+  return flushPendingFirebaseWrites();
 }

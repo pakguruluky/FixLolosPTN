@@ -74,9 +74,11 @@ import {
   getAnalisaSNBT,
   getFirebaseStatus,
   syncFirebaseInitial,
+  subscribeAdminRealtime,
+  flushCloudSync,
 } from '../services/api';
 import { checkAkses } from '../lib/calc';
-import { subscribeToCollection, FirestoreSyncStatus } from '../services/firebaseDb';
+import { FirestoreSyncStatus } from '../services/firebaseDb';
 import { SNBPAnalisa } from './student/SNBPAnalisa';
 import { SNBTAnalisa } from './student/SNBTAnalisa';
 
@@ -150,24 +152,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     permissionDenied: boolean;
     status: FirestoreSyncStatus;
     projectId: string;
+    pendingCount: number;
   }>({
     connected: false,
     permissionDenied: false,
     status: 'unknown',
     projectId: 'fixlolosptn',
+    pendingCount: 0,
   });
   const [copiedRules, setCopiedRules] = useState(false);
 
   useEffect(() => {
     loadAll();
 
-    // Listener realtime Firestore agar pendaftar baru dari device lain langsung muncul di laptop admin
-    const unsub = subscribeToCollection<Siswa>('siswa', (cloudSiswa) => {
-      if (cloudSiswa && cloudSiswa.length > 0) {
-        setSiswaList(cloudSiswa);
-        const pend = cloudSiswa.filter((s) => s.status_daftar === 'PENDING');
-        setPendingList(pend);
-      }
+    // Listener realtime Firestore lintas koleksi agar perubahan dari perangkat lain langsung tersinkron
+    const unsub = subscribeAdminRealtime(() => {
+      loadAll();
     });
 
     return () => {
@@ -424,13 +424,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
               <button
                 onClick={async () => {
+                  await flushCloudSync();
                   await syncFirebaseInitial();
                   await loadAll();
                 }}
                 className="neo-btn-sm px-3.5 py-2 bg-white dark:bg-[#181133] text-xs font-black flex items-center gap-1.5 shadow-[2px_2px_0px_#0f172a] self-start sm:self-auto"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                <span>Segarkan Data</span>
+                <span>
+                  {fbStatus.pendingCount > 0
+                    ? `Sinkronkan (${fbStatus.pendingCount} Tertunda)`
+                    : 'Segarkan Data'}
+                </span>
               </button>
             </div>
 
@@ -462,6 +467,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </a>
                     <button
                       onClick={async () => {
+                        await flushCloudSync();
                         await syncFirebaseInitial();
                         await loadAll();
                       }}

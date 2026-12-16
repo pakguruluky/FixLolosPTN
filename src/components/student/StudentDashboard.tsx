@@ -17,6 +17,7 @@ import {
   getPilihanPTN,
   getPilihanSNBT,
   getModulSiswa,
+  subscribeStudentRealtime,
 } from '../../services/api';
 import { PTN_PETA_DATA } from '../../data/mockPTN';
 import { UTBKProgressChart } from '../charts/UTBKProgressChart';
@@ -56,6 +57,12 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
   useEffect(() => {
     loadDashboardData();
+    const unsub = subscribeStudentRealtime(siswa.nis, {
+      onDataUpdate: () => {
+        loadDashboardData();
+      },
+    });
+    return () => unsub();
   }, [siswa]);
 
   useEffect(() => {

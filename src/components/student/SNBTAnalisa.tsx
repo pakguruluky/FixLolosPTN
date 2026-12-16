@@ -16,6 +16,7 @@ import { getAnalisaSNBT } from '../../services/api';
 import { RadarChartSVG, RatioBar6040, ChartJSLine } from '../charts/SVGCharts';
 import {
   SUBTES_NAMES,
+  getSubtesCode,
   STRATEGI_PENINGKATAN_SNBT,
   getStatusSubtes,
   generateKesimpulanStrategiSNBT,
@@ -356,11 +357,11 @@ export const SNBTAnalisa: React.FC<SNBTAnalisaProps> = ({ siswa }) => {
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="neo-badge px-2.5 py-0.5 text-[10px] font-black bg-purple-700 text-white">
-                        ⭐ DOMINAN: {p.prioritas.dominan.toUpperCase()} ({stats.avgSubtes[p.prioritas.dominan]})
+                        ⭐ DOMINAN: {getSubtesCode(p.prioritas.dominan)} ({stats.avgSubtes[p.prioritas.dominan]})
                       </span>
                       {p.prioritas.pendukung.map((pk: string) => (
                         <span key={pk} className="neo-badge px-2.5 py-0.5 text-[10px] font-black bg-rose-600 text-white">
-                          🔧 PENDUKUNG: {pk.toUpperCase()} ({stats.avgSubtes[pk]})
+                          🔧 PENDUKUNG: {getSubtesCode(pk)} ({stats.avgSubtes[pk]})
                         </span>
                       ))}
                     </div>
@@ -390,8 +391,13 @@ export const SNBTAnalisa: React.FC<SNBTAnalisaProps> = ({ siswa }) => {
                 className="neo-card-sm p-4 bg-purple-50 dark:bg-[#1E1540] space-y-1 shadow-[2px_2px_0px_#0f172a]"
               >
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-black text-slate-900 dark:text-white uppercase">{k}</span>
+                  <span className="font-black text-slate-900 dark:text-white uppercase" title={SUBTES_NAMES[k].nama}>
+                    {getSubtesCode(k)}
+                  </span>
                   <span className={`neo-badge px-2 py-0.2 text-[10px] font-black ${st.colorClass}`}>{st.status}</span>
+                </div>
+                <div className="text-[11px] font-bold text-slate-600 dark:text-purple-200 truncate">
+                  {SUBTES_NAMES[k].nama}
                 </div>
                 <div className="text-2xl font-black font-mono text-[#0f172a] dark:text-white">
                   {val > 0 ? val : '-'}

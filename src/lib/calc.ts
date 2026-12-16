@@ -1820,10 +1820,15 @@ export const SUBTES_NAMES: Record<keyof typeof BOBOT_SNBT, { nama: string; grup:
   pbm: { nama: 'Pemahaman Bacaan & Menulis (PBM)', grup: 'TPS' },
   ppu: { nama: 'Pengetahuan & Pemahaman Umum (PPU)', grup: 'TPS' },
   pk: { nama: 'Pengetahuan Kuantitatif (PK)', grup: 'TPS' },
-  lbi: { nama: 'Literasi Ilmu Pengetahuan (LIP)', grup: 'Literasi' },
+  lbi: { nama: 'Literasi Ilmu Pengetahuan', grup: 'Literasi' },
   lbe: { nama: 'Literasi Bahasa Inggris (LBE)', grup: 'Literasi' },
   pm: { nama: 'Penalaran Matematika (PM)', grup: 'Literasi' },
 };
+
+export function getSubtesCode(key: string): string {
+  if (key === 'lbi') return 'LIP';
+  return key.toUpperCase();
+}
 
 export function calcSkorTO(
   pu: number,
@@ -2767,8 +2772,8 @@ export function generateKesimpulanStrategiSNBT(
   const strongest = sortedSubtes[0];
   const weakest = sortedSubtes[sortedSubtes.length - 1];
 
-  const strongestName = strongest ? `${strongest[0].toUpperCase()} (${strongest[1]})` : '-';
-  const weakestName = weakest ? `${weakest[0].toUpperCase()} (${weakest[1]})` : '-';
+  const strongestName = strongest ? `${getSubtesCode(strongest[0])} (${strongest[1]})` : '-';
+  const weakestName = weakest ? `${getSubtesCode(weakest[0])} (${weakest[1]})` : '-';
 
   const evaluasiSubtesKunci = `Subtes terkuat Anda saat ini adalah ${strongestName}, sedangkan subtes yang paling membutuhkan dongkrak nilai adalah ${weakestName}.`;
 
@@ -2784,18 +2789,18 @@ export function generateKesimpulanStrategiSNBT(
   if (isAman) {
     kesimpulanAkhir = `Skor rata-rata tertimbang Anda (${avg}) sudah berada di level elit nasional. Fokus utama adalah mempertahankan konsistensi kecepatan pengerjaan dan akurasi pada subtes penalaran matematis.`;
   } else if (isKompetitif) {
-    kesimpulanAkhir = `Skor Anda (${avg}) sudah mencukupi untuk bersaing di mayoritas PTN Tier 2 dan Tier 3. Dengan mendongkrak subtes ${weakest ? weakest[0].toUpperCase() : 'terlemah'} sebesar +40 poin, peluang lolos pilihan 1 akan meningkat drastis.`;
+    kesimpulanAkhir = `Skor Anda (${avg}) sudah mencukupi untuk bersaing di mayoritas PTN Tier 2 dan Tier 3. Dengan mendongkrak subtes ${weakest ? getSubtesCode(weakest[0]) : 'terlemah'} sebesar +40 poin, peluang lolos pilihan 1 akan meningkat drastis.`;
   } else {
     kesimpulanAkhir = `Skor rata-rata tertimbang Anda saat ini (${avg}) memerlukan strategi intensif. Manfaatkan rasio 60:40 dengan mengunci skor tinggi pada subtes TPS dan rasionalisasi susunan 4 pilihan PTN SNBT.`;
   }
 
   const strategi = [
     {
-      judul: `Drill Intensif Subtes ${weakest ? weakest[0].toUpperCase() : 'Terlemah'}`,
+      judul: `Drill Intensif Subtes ${weakest ? getSubtesCode(weakest[0]) : 'Terlemah'}`,
       kategori: 'Peningkatan Skor',
       prioritas: 'Krusial' as const,
       poinAksi: [
-        `Subtes ${weakest ? weakest[0].toUpperCase() : 'terendah'} saat ini berada di skor ${weakest ? weakest[1] : 0}.`,
+        `Subtes ${weakest ? getSubtesCode(weakest[0]) : 'terendah'} saat ini berada di skor ${weakest ? weakest[1] : 0}.`,
         'Luangkan minimal 45 menit setiap hari khusus untuk membedah tipe soal dan pola jebakan subtes ini.',
         'Targetkan peningkatan minimal +50 poin pada Try Out berikutnya.',
       ],

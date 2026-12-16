@@ -15,8 +15,78 @@ import { db } from '../lib/firebase';
 
 export type FirestoreSyncStatus = 'unknown' | 'connected' | 'permission_denied' | 'offline';
 
+interface PendingWrite {
+  key: string;
+  colName: string;
+  docId: string;
+  data: any;
+  updatedAt: string;
+}
+
+const K_PENDING_WRITES = 'analisaku_fb_pending_writes';
 let syncStatus: FirestoreSyncStatus = 'unknown';
 let permissionWarningLogged = false;
+const statusListeners = new Set<(status: FirestoreSyncStatus) => void>();
+
+function notifyStatusListeners(next: FirestoreSyncStatus): void {
+  syncStatus = next;
+  statusListeners.forEach((fn) => {
+    try {
+      fn(next);
+    } catch {}
+  });
+}
+
+export function subscribeToSyncStatus(listener: (status: FirestoreSyncStatus) => void): () => void {
+  statusListeners.add(listener);
+  listener(syncStatus);
+  return () => {
+    statusListeners.delete(listener);
+  };
+}
+
+function loadPendingWrites(): PendingWrite[] {
+  try {
+    const raw = localStorage.getItem(K_PENDING_WRITES);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function savePendingWrites(items: PendingWrite[]): void {
+  try {
+    localStorage.setItem(K_PENDING_WRITES, JSON.stringify(items));
+  } catch {}
+}
+
+function enqueuePendingWrite(colName: string, docId: string, data: any): void {
+  const key = `${colName}/${docId}`;
+  const items = loadPendingWrites().filter((item) => item.key !== key);
+  items.push({
+    key,
+    colName,
+    docId,
+    data,
+    updatedAt: new Date().toISOString(),
+  });
+  savePendingWrites(items.slice(-100));
+}
+
+function dequeuePendingWrite(colName: string, docId: string): void {
+  const key = `${colName}/${docId}`;
+  const items = loadPendingWrites();
+  const next = items.filter((item) => item.key !== key);
+  if (next.length !== items.length) {
+    savePendingWrites(next);
+  }
+}
+
+export function getPendingWriteCount(): number {
+  return loadPendingWrites().length;
+}
 
 export function isPermissionDeniedError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
@@ -29,16 +99,16 @@ export function isPermissionDeniedError(err: unknown): boolean {
 
 function handleFirestoreFail(context: string, err: unknown): void {
   if (isPermissionDeniedError(err)) {
-    syncStatus = 'permission_denied';
+    notifyStatusListeners('permission_denied');
     if (!permissionWarningLogged) {
       permissionWarningLogged = true;
       console.warn(
-        `[Firebase] Akses Firestore (${context}) ditolak oleh Security Rules project "fixlolosptn". Aplikasi berjalan dalam mode penyimpanan lokal. Publikasikan firestore.rules di Firebase Console untuk mengaktifkan sinkronisasi cloud.`
+        `[Firebase] Akses Firestore (${context}) ditolak oleh Security Rules project "fixlolosptn". Data diantrekan di penyimpanan lokal dan akan disinkronkan otomatis saat akses tersedia.`
       );
     }
     return;
   }
-  syncStatus = 'offline';
+  notifyStatusListeners('offline');
   console.warn(`[Firebase] ${context} gagal atau offline:`, err);
 }
 
@@ -47,25 +117,58 @@ export function getFirestoreSyncStatus(): FirestoreSyncStatus {
 }
 
 export function resetFirestoreSyncStatus(): void {
-  syncStatus = 'unknown';
+  notifyStatusListeners('unknown');
   permissionWarningLogged = false;
 }
 
 /**
- * Menyimpan atau memperbarui dokumen di Firestore
+ * Menyimpan atau memperbarui dokumen di Firestore secara realtime (dengan antrean cadangan otomatis)
  */
 export async function fsSetDoc(colName: string, docId: string, data: any): Promise<boolean> {
+  const cleanData = JSON.parse(JSON.stringify(data));
   try {
-    // Sanitasi data agar tidak ada undefined yang ditolak Firestore
-    const cleanData = JSON.parse(JSON.stringify(data));
     const ref = doc(db, colName, docId);
     await setDoc(ref, cleanData, { merge: true });
-    syncStatus = 'connected';
+    dequeuePendingWrite(colName, docId);
+    notifyStatusListeners('connected');
     return true;
   } catch (err) {
+    enqueuePendingWrite(colName, docId, cleanData);
     handleFirestoreFail(`menyimpan ke ${colName}/${docId}`, err);
     return false;
   }
+}
+
+/**
+ * Mengirim ulang seluruh antrean tulis lokal yang tertunda ke Firestore
+ */
+export async function flushPendingFirebaseWrites(): Promise<number> {
+  const pending = loadPendingWrites();
+  if (pending.length === 0) return 0;
+
+  let synced = 0;
+  const remaining: PendingWrite[] = [];
+
+  for (const item of pending) {
+    try {
+      const ref = doc(db, item.colName, item.docId);
+      await setDoc(ref, item.data, { merge: true });
+      synced += 1;
+      notifyStatusListeners('connected');
+    } catch (err) {
+      remaining.push(item);
+      handleFirestoreFail(`flush ${item.key}`, err);
+      if (isPermissionDeniedError(err)) {
+        // Hentikan loop jika Security Rules menolak
+        const restIdx = pending.indexOf(item) + 1;
+        remaining.push(...pending.slice(restIdx));
+        break;
+      }
+    }
+  }
+
+  savePendingWrites(remaining);
+  return synced;
 }
 
 export interface FsDocResult<T> {
@@ -81,7 +184,7 @@ export async function fsGetDocWithStatus<T>(colName: string, docId: string): Pro
   try {
     const ref = doc(db, colName, docId);
     const snap = await getDoc(ref);
-    syncStatus = 'connected';
+    notifyStatusListeners('connected');
     if (snap.exists()) {
       return { data: snap.data() as T, ok: true, permissionDenied: false };
     }
@@ -114,7 +217,7 @@ export async function fsGetCollectionWithStatus<T>(colName: string): Promise<FsC
   try {
     const colRef = collection(db, colName);
     const snap = await getDocs(colRef);
-    syncStatus = 'connected';
+    notifyStatusListeners('connected');
     if (!snap.empty) {
       return { items: snap.docs.map((d) => d.data() as T), ok: true, permissionDenied: false };
     }
@@ -136,7 +239,33 @@ export async function fsGetCollection<T>(colName: string): Promise<T[] | null> {
 }
 
 /**
- * Mendengarkan perubahan data secara realtime (multi-device listener)
+ * Mendengarkan perubahan satu dokumen secara realtime (onSnapshot)
+ */
+export function subscribeToDoc<T>(
+  colName: string,
+  docId: string,
+  callback: (data: T | null) => void
+): Unsubscribe {
+  try {
+    const ref = doc(db, colName, docId);
+    return onSnapshot(
+      ref,
+      (snap) => {
+        notifyStatusListeners('connected');
+        callback(snap.exists() ? (snap.data() as T) : null);
+      },
+      (err) => {
+        handleFirestoreFail(`realtime listener ${colName}/${docId}`, err);
+      }
+    );
+  } catch (err) {
+    handleFirestoreFail(`pasang realtime listener ${colName}/${docId}`, err);
+    return () => {};
+  }
+}
+
+/**
+ * Mendengarkan perubahan data koleksi secara realtime (multi-device listener)
  */
 export function subscribeToCollection<T>(colName: string, callback: (items: T[]) => void): Unsubscribe {
   try {
@@ -144,7 +273,7 @@ export function subscribeToCollection<T>(colName: string, callback: (items: T[])
     return onSnapshot(
       colRef,
       (snap) => {
-        syncStatus = 'connected';
+        notifyStatusListeners('connected');
         const items = snap.docs.map((d) => d.data() as T);
         callback(items);
       },
@@ -162,10 +291,11 @@ export function subscribeToCollection<T>(colName: string, callback: (items: T[])
  * Menghapus satu dokumen dari Firestore
  */
 export async function fsDeleteDoc(colName: string, docId: string): Promise<boolean> {
+  dequeuePendingWrite(colName, docId);
   try {
     const ref = doc(db, colName, docId);
     await deleteDoc(ref);
-    syncStatus = 'connected';
+    notifyStatusListeners('connected');
     return true;
   } catch (err) {
     handleFirestoreFail(`menghapus ${colName}/${docId}`, err);
@@ -185,7 +315,7 @@ export async function fsBatchSet(colName: string, items: Array<{ id: string; dat
       batch.set(ref, cleanData, { merge: true });
     }
     await batch.commit();
-    syncStatus = 'connected';
+    notifyStatusListeners('connected');
     return true;
   } catch (err) {
     handleFirestoreFail(`batch set koleksi ${colName}`, err);
@@ -194,15 +324,16 @@ export async function fsBatchSet(colName: string, items: Array<{ id: string; dat
 }
 
 /**
- * Cek status konektivitas Firebase Firestore
+ * Cek status konektivitas Firebase Firestore & flush antrean lokal jika online
  */
 export async function checkFirebaseConnection(): Promise<boolean> {
   try {
     const colRef = collection(db, 'settings');
     const q = query(colRef, limit(1));
     await getDocs(q);
-    syncStatus = 'connected';
+    notifyStatusListeners('connected');
     permissionWarningLogged = false;
+    await flushPendingFirebaseWrites();
     return true;
   } catch (err) {
     handleFirestoreFail('ping Firestore', err);

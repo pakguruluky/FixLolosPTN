@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   LogOut,
   Compass,
@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { Siswa, AppSettings } from '../types';
 import { checkAkses } from '../lib/calc';
+import { subscribeStudentRealtime } from '../services/api';
 import { AccessExpiredOverlay } from './student/AccessExpiredOverlay';
 import { SNBPAnalisa } from './student/SNBPAnalisa';
 import { SNBTAnalisa } from './student/SNBTAnalisa';
@@ -39,6 +40,15 @@ export const PortalOrtu: React.FC<PortalOrtuProps> = ({
 
   const [refreshKey, setRefreshKey] = useState(0);
   const [isRefreshing, setIsRefreshing] = useState(false);
+
+  useEffect(() => {
+    const unsub = subscribeStudentRealtime(siswa.nis, {
+      onDataUpdate: () => {
+        setRefreshKey((prev) => prev + 1);
+      },
+    });
+    return () => unsub();
+  }, [siswa.nis]);
 
   const handleRefresh = () => {
     setIsRefreshing(true);
