@@ -11,7 +11,8 @@ import {
   onSnapshot,
   Unsubscribe,
 } from 'firebase/firestore';
-import { db } from '../lib/firebase';
+import { signInAnonymously } from 'firebase/auth';
+import { auth, db } from '../lib/firebase';
 
 export type FirestoreSyncStatus = 'unknown' | 'connected' | 'permission_denied' | 'offline';
 
@@ -116,9 +117,35 @@ export function getFirestoreSyncStatus(): FirestoreSyncStatus {
   return syncStatus;
 }
 
+let authAttempted = false;
+let authPromise: Promise<void> | null = null;
+
+/**
+ * Mengaktifkan sesi Firebase Auth anonim bila Security Rules memakai request.auth != null
+ */
+export async function ensureFirebaseAuth(): Promise<void> {
+  if (auth.currentUser) return;
+  if (authAttempted && !authPromise) return;
+  if (authPromise) return authPromise;
+
+  authAttempted = true;
+  authPromise = (async () => {
+    try {
+      await signInAnonymously(auth);
+    } catch {
+      // Aman diabaikan bila Anonymous Auth tidak diaktifkan di Firebase Console
+    } finally {
+      authPromise = null;
+    }
+  })();
+
+  return authPromise;
+}
+
 export function resetFirestoreSyncStatus(): void {
   notifyStatusListeners('unknown');
   permissionWarningLogged = false;
+  authAttempted = false;
 }
 
 /**
@@ -127,6 +154,7 @@ export function resetFirestoreSyncStatus(): void {
 export async function fsSetDoc(colName: string, docId: string, data: any): Promise<boolean> {
   const cleanData = JSON.parse(JSON.stringify(data));
   try {
+    await ensureFirebaseAuth();
     const ref = doc(db, colName, docId);
     await setDoc(ref, cleanData, { merge: true });
     dequeuePendingWrite(colName, docId);
@@ -182,6 +210,7 @@ export interface FsDocResult<T> {
  */
 export async function fsGetDocWithStatus<T>(colName: string, docId: string): Promise<FsDocResult<T>> {
   try {
+    await ensureFirebaseAuth();
     const ref = doc(db, colName, docId);
     const snap = await getDoc(ref);
     notifyStatusListeners('connected');
@@ -215,6 +244,7 @@ export interface FsCollectionResult<T> {
  */
 export async function fsGetCollectionWithStatus<T>(colName: string): Promise<FsCollectionResult<T>> {
   try {
+    await ensureFirebaseAuth();
     const colRef = collection(db, colName);
     const snap = await getDocs(colRef);
     notifyStatusListeners('connected');
@@ -246,45 +276,65 @@ export function subscribeToDoc<T>(
   docId: string,
   callback: (data: T | null) => void
 ): Unsubscribe {
-  try {
-    const ref = doc(db, colName, docId);
-    return onSnapshot(
-      ref,
-      (snap) => {
-        notifyStatusListeners('connected');
-        callback(snap.exists() ? (snap.data() as T) : null);
-      },
-      (err) => {
-        handleFirestoreFail(`realtime listener ${colName}/${docId}`, err);
-      }
-    );
-  } catch (err) {
-    handleFirestoreFail(`pasang realtime listener ${colName}/${docId}`, err);
-    return () => {};
-  }
+  let cancelled = false;
+  let unsub: Unsubscribe | null = null;
+
+  ensureFirebaseAuth()
+    .then(() => {
+      if (cancelled) return;
+      const ref = doc(db, colName, docId);
+      unsub = onSnapshot(
+        ref,
+        (snap) => {
+          notifyStatusListeners('connected');
+          callback(snap.exists() ? (snap.data() as T) : null);
+        },
+        (err) => {
+          handleFirestoreFail(`realtime listener ${colName}/${docId}`, err);
+        }
+      );
+    })
+    .catch((err) => {
+      handleFirestoreFail(`pasang realtime listener ${colName}/${docId}`, err);
+    });
+
+  return () => {
+    cancelled = true;
+    if (unsub) unsub();
+  };
 }
 
 /**
  * Mendengarkan perubahan data koleksi secara realtime (multi-device listener)
  */
 export function subscribeToCollection<T>(colName: string, callback: (items: T[]) => void): Unsubscribe {
-  try {
-    const colRef = collection(db, colName);
-    return onSnapshot(
-      colRef,
-      (snap) => {
-        notifyStatusListeners('connected');
-        const items = snap.docs.map((d) => d.data() as T);
-        callback(items);
-      },
-      (err) => {
-        handleFirestoreFail(`realtime listener ${colName}`, err);
-      }
-    );
-  } catch (err) {
-    handleFirestoreFail(`pasang realtime listener ${colName}`, err);
-    return () => {};
-  }
+  let cancelled = false;
+  let unsub: Unsubscribe | null = null;
+
+  ensureFirebaseAuth()
+    .then(() => {
+      if (cancelled) return;
+      const colRef = collection(db, colName);
+      unsub = onSnapshot(
+        colRef,
+        (snap) => {
+          notifyStatusListeners('connected');
+          const items = snap.docs.map((d) => d.data() as T);
+          callback(items);
+        },
+        (err) => {
+          handleFirestoreFail(`realtime listener ${colName}`, err);
+        }
+      );
+    })
+    .catch((err) => {
+      handleFirestoreFail(`pasang realtime listener ${colName}`, err);
+    });
+
+  return () => {
+    cancelled = true;
+    if (unsub) unsub();
+  };
 }
 
 /**
@@ -293,6 +343,7 @@ export function subscribeToCollection<T>(colName: string, callback: (items: T[])
 export async function fsDeleteDoc(colName: string, docId: string): Promise<boolean> {
   dequeuePendingWrite(colName, docId);
   try {
+    await ensureFirebaseAuth();
     const ref = doc(db, colName, docId);
     await deleteDoc(ref);
     notifyStatusListeners('connected');
@@ -308,6 +359,7 @@ export async function fsDeleteDoc(colName: string, docId: string): Promise<boole
  */
 export async function fsBatchSet(colName: string, items: Array<{ id: string; data: any }>): Promise<boolean> {
   try {
+    await ensureFirebaseAuth();
     const batch = writeBatch(db);
     for (const item of items) {
       const cleanData = JSON.parse(JSON.stringify(item.data));
@@ -328,6 +380,7 @@ export async function fsBatchSet(colName: string, items: Array<{ id: string; dat
  */
 export async function checkFirebaseConnection(): Promise<boolean> {
   try {
+    await ensureFirebaseAuth();
     const colRef = collection(db, 'settings');
     const q = query(colRef, limit(1));
     await getDocs(q);

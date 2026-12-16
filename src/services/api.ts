@@ -206,13 +206,27 @@ export async function syncFirebaseInitial(): Promise<void> {
       await fsSetDoc('settings', 'app_settings', localSettings);
     }
 
-    // 2. Sinkronisasi Siswa Nyata dari Cloud Firestore
+    // 2. Sinkronisasi dua arah Siswa (gabungkan data lokal yg belum di cloud & tarik data cloud)
     const siswaRes = await fsGetCollectionWithStatus<Siswa>('siswa');
-    if (siswaRes.ok && siswaRes.items && siswaRes.items.length > 0) {
-      const realSiswa = siswaRes.items.filter(
+    if (siswaRes.ok) {
+      const cloudSiswa = (siswaRes.items || []).filter(
         (s) => !['USR2027001', 'USR2027002', 'USR2027003'].includes(s.nis)
       );
-      save(K_SISWA, realSiswa);
+      const localSiswa = load<Siswa[]>(K_SISWA, []).filter(
+        (s) => !['USR2027001', 'USR2027002', 'USR2027003'].includes(s.nis)
+      );
+
+      const mergedMap = new Map<string, Siswa>();
+      cloudSiswa.forEach((s) => mergedMap.set(s.nis, s));
+
+      for (const localItem of localSiswa) {
+        if (!mergedMap.has(localItem.nis)) {
+          mergedMap.set(localItem.nis, localItem);
+          await fsSetDoc('siswa', localItem.nis, localItem);
+        }
+      }
+
+      save(K_SISWA, Array.from(mergedMap.values()));
     }
 
     // 3. Sinkronisasi Modul
@@ -220,7 +234,9 @@ export async function syncFirebaseInitial(): Promise<void> {
     if (modulRes.ok) {
       if (modulRes.items && modulRes.items.length > 0) {
         const normalizedModuls: Modul[] = [];
+        const cloudIds = new Set<string>();
         for (const m of modulRes.items) {
+          cloudIds.add(m.id);
           if (m.judul?.includes('Literasi Bahasa Indonesia') || m.judul?.includes('Literasi dalam Bahasa Indonesia')) {
             const fixed = {
               ...m,
@@ -230,6 +246,13 @@ export async function syncFirebaseInitial(): Promise<void> {
             await fsSetDoc('modul', fixed.id, fixed);
           } else {
             normalizedModuls.push(m);
+          }
+        }
+        const localModuls = load<Modul[]>(K_MODUL, SAMPLE_MODUL);
+        for (const lm of localModuls) {
+          if (!cloudIds.has(lm.id)) {
+            normalizedModuls.push(lm);
+            await fsSetDoc('modul', lm.id, lm);
           }
         }
         save(K_MODUL, normalizedModuls);
@@ -253,12 +276,93 @@ export async function syncFirebaseInitial(): Promise<void> {
 
     const tokenRes = await fsGetDocWithStatus<{ items: TokenDaftar[] }>('tokens', 'all_tokens');
     if (tokenRes.ok) {
-      if (tokenRes.data && Array.isArray(tokenRes.data.items)) {
+      if (tokenRes.data && Array.isArray(tokenRes.data.items) && tokenRes.data.items.length > 0) {
         save(K_TOKENS, tokenRes.data.items);
       } else {
         const localTokens = load<TokenDaftar[]>(K_TOKENS, []);
         if (localTokens.length > 0) {
           await fsSetDoc('tokens', 'all_tokens', { items: localTokens });
+        }
+      }
+    }
+
+    // 5. Sinkronisasi seluruh data akademik siswa lokal yang belum ada di Firestore
+    const localRapor = load<NilaiRapor[]>(K_RAPOR, []);
+    const raporNisSet = Array.from(new Set(localRapor.map((r) => r.nis).filter(Boolean)));
+    for (const nis of raporNisSet) {
+      const cloudDoc = await fsGetDocWithStatus<{ items: NilaiRapor[] }>('nilai_rapor', nis);
+      if (cloudDoc.ok && !cloudDoc.data) {
+        const items = localRapor.filter((r) => r.nis === nis);
+        await fsSetDoc('nilai_rapor', nis, {
+          items,
+          kurikulum: items[0]?.kurikulum || 'MERDEKA',
+          jurusan: items[0]?.jurusan_peminatan || 'Saintek',
+        });
+      }
+    }
+
+    const localTKA = load<TKAData[]>(K_TKA, []);
+    for (const tka of localTKA) {
+      if (!tka.nis) continue;
+      const cloudDoc = await fsGetDocWithStatus<TKAData>('nilai_tka', tka.nis);
+      if (cloudDoc.ok && !cloudDoc.data) {
+        await fsSetDoc('nilai_tka', tka.nis, tka);
+      }
+    }
+
+    const localPrestasi = load<Prestasi[]>(K_PRESTASI, []);
+    const prestasiNisSet = Array.from(new Set(localPrestasi.map((p) => p.nis).filter(Boolean)));
+    for (const nis of prestasiNisSet) {
+      const cloudDoc = await fsGetDocWithStatus<{ items: Prestasi[] }>('prestasi', nis);
+      if (cloudDoc.ok && !cloudDoc.data) {
+        await fsSetDoc('prestasi', nis, { items: localPrestasi.filter((p) => p.nis === nis) });
+      }
+    }
+
+    const localTambahan = load<Tambahan[]>(K_TAMBAHAN, []);
+    for (const tamb of localTambahan) {
+      if (!tamb.nis) continue;
+      const cloudDoc = await fsGetDocWithStatus<Tambahan>('nilai_tambahan', tamb.nis);
+      if (cloudDoc.ok && !cloudDoc.data) {
+        await fsSetDoc('nilai_tambahan', tamb.nis, tamb);
+      }
+    }
+
+    const localPilSNBP = load<PilihanPTNSNBP[]>(K_PILIHAN_SNBP, []);
+    const snbpNisSet = Array.from(new Set(localPilSNBP.map((p) => p.nis).filter(Boolean)));
+    for (const nis of snbpNisSet) {
+      const cloudDoc = await fsGetDocWithStatus<{ items: PilihanPTNSNBP[] }>('pilihan_snbp', nis);
+      if (cloudDoc.ok && !cloudDoc.data) {
+        await fsSetDoc('pilihan_snbp', nis, { items: localPilSNBP.filter((p) => p.nis === nis) });
+      }
+    }
+
+    const localTO = load<TOData[]>(K_TO, []);
+    const toNisSet = Array.from(new Set(localTO.map((t) => t.nis).filter(Boolean)));
+    for (const nis of toNisSet) {
+      const cloudDoc = await fsGetDocWithStatus<{ items: TOData[] }>('to_data', nis);
+      if (cloudDoc.ok && !cloudDoc.data) {
+        await fsSetDoc('to_data', nis, { items: localTO.filter((t) => t.nis === nis) });
+      }
+    }
+
+    const localPilSNBT = load<PilihanPTNSNBT[]>(K_PILIHAN_SNBT, []);
+    const snbtNisSet = Array.from(new Set(localPilSNBT.map((p) => p.nis).filter(Boolean)));
+    for (const nis of snbtNisSet) {
+      const cloudDoc = await fsGetDocWithStatus<{ items: PilihanPTNSNBT[] }>('pilihan_snbt', nis);
+      if (cloudDoc.ok && !cloudDoc.data) {
+        await fsSetDoc('pilihan_snbt', nis, { items: localPilSNBT.filter((p) => p.nis === nis) });
+      }
+    }
+
+    // 6. Sinkronisasi Log terbaru
+    const logsRes = await fsGetCollectionWithStatus<HistoryLog>('logs');
+    if (logsRes.ok) {
+      const cloudLogIds = new Set((logsRes.items || []).map((l) => l.id));
+      const localLogs = load<HistoryLog[]>(K_LOG, []);
+      for (const l of localLogs.slice(0, 30)) {
+        if (l.id && !cloudLogIds.has(l.id)) {
+          await fsSetDoc('logs', l.id, l);
         }
       }
     }
@@ -334,7 +438,13 @@ export async function getHistoryLog(): Promise<HistoryLog[]> {
 }
 
 export async function clearHistoryLog(): Promise<void> {
+  const existing = load<HistoryLog[]>(K_LOG, []);
   save(K_LOG, []);
+  for (const l of existing) {
+    if (l.id) {
+      await fsDeleteDoc('logs', l.id);
+    }
+  }
 }
 
 // ------------------------------------------
@@ -699,7 +809,7 @@ export async function daftarSiswa(
   }
 
   const cleanUsername = data.username.toLowerCase().replace(/\s+/g, '');
-  const siswaList = load<Siswa[]>(K_SISWA, []);
+  const siswaList = await getSiswaList();
 
   if (siswaList.some((s) => s.username.toLowerCase() === cleanUsername)) {
     return { success: false, message: 'Username sudah digunakan, silakan pilih username lain.' };
@@ -1684,13 +1794,98 @@ export async function importFromGoogleSheetsJSON(jsonStr: string): Promise<{ suc
         }
       }
     }
-    if (data.NILAI_RAPOR && Array.isArray(data.NILAI_RAPOR)) save(K_RAPOR, data.NILAI_RAPOR);
-    if (data.TKA_DATA && Array.isArray(data.TKA_DATA)) save(K_TKA, data.TKA_DATA);
-    if (data.PRESTASI && Array.isArray(data.PRESTASI)) save(K_PRESTASI, data.PRESTASI);
-    if (data.TAMBAHAN && Array.isArray(data.TAMBAHAN)) save(K_TAMBAHAN, data.TAMBAHAN);
-    if (data.PILIHAN_PTN_SNBP && Array.isArray(data.PILIHAN_PTN_SNBP)) save(K_PILIHAN_SNBP, data.PILIHAN_PTN_SNBP);
-    if (data.TO_DATA && Array.isArray(data.TO_DATA)) save(K_TO, data.TO_DATA);
-    if (data.PILIHAN_PTN_SNBT && Array.isArray(data.PILIHAN_PTN_SNBT)) save(K_PILIHAN_SNBT, data.PILIHAN_PTN_SNBT);
+    if (data.NILAI_RAPOR && Array.isArray(data.NILAI_RAPOR)) {
+      save(K_RAPOR, data.NILAI_RAPOR);
+      const byNis = new Map<string, NilaiRapor[]>();
+      data.NILAI_RAPOR.forEach((r: NilaiRapor) => {
+        if (!r.nis) return;
+        const arr = byNis.get(r.nis) || [];
+        arr.push(r);
+        byNis.set(r.nis, arr);
+      });
+      for (const [nis, items] of byNis.entries()) {
+        const ok = await fsSetDoc('nilai_rapor', nis, {
+          items,
+          kurikulum: items[0]?.kurikulum || 'MERDEKA',
+          jurusan: items[0]?.jurusan_peminatan || 'Saintek',
+        });
+        if (!ok) cloudOk = false;
+      }
+    }
+    if (data.TKA_DATA && Array.isArray(data.TKA_DATA)) {
+      save(K_TKA, data.TKA_DATA);
+      for (const t of data.TKA_DATA) {
+        if (t.nis) {
+          const ok = await fsSetDoc('nilai_tka', t.nis, t);
+          if (!ok) cloudOk = false;
+        }
+      }
+    }
+    if (data.PRESTASI && Array.isArray(data.PRESTASI)) {
+      save(K_PRESTASI, data.PRESTASI);
+      const byNis = new Map<string, Prestasi[]>();
+      data.PRESTASI.forEach((p: Prestasi) => {
+        if (!p.nis) return;
+        const arr = byNis.get(p.nis) || [];
+        arr.push(p);
+        byNis.set(p.nis, arr);
+      });
+      for (const [nis, items] of byNis.entries()) {
+        const ok = await fsSetDoc('prestasi', nis, { items });
+        if (!ok) cloudOk = false;
+      }
+    }
+    if (data.TAMBAHAN && Array.isArray(data.TAMBAHAN)) {
+      save(K_TAMBAHAN, data.TAMBAHAN);
+      for (const tamb of data.TAMBAHAN) {
+        if (tamb.nis) {
+          const ok = await fsSetDoc('nilai_tambahan', tamb.nis, tamb);
+          if (!ok) cloudOk = false;
+        }
+      }
+    }
+    if (data.PILIHAN_PTN_SNBP && Array.isArray(data.PILIHAN_PTN_SNBP)) {
+      save(K_PILIHAN_SNBP, data.PILIHAN_PTN_SNBP);
+      const byNis = new Map<string, PilihanPTNSNBP[]>();
+      data.PILIHAN_PTN_SNBP.forEach((p: PilihanPTNSNBP) => {
+        if (!p.nis) return;
+        const arr = byNis.get(p.nis) || [];
+        arr.push(p);
+        byNis.set(p.nis, arr);
+      });
+      for (const [nis, items] of byNis.entries()) {
+        const ok = await fsSetDoc('pilihan_snbp', nis, { items });
+        if (!ok) cloudOk = false;
+      }
+    }
+    if (data.TO_DATA && Array.isArray(data.TO_DATA)) {
+      save(K_TO, data.TO_DATA);
+      const byNis = new Map<string, TOData[]>();
+      data.TO_DATA.forEach((t: TOData) => {
+        if (!t.nis) return;
+        const arr = byNis.get(t.nis) || [];
+        arr.push(t);
+        byNis.set(t.nis, arr);
+      });
+      for (const [nis, items] of byNis.entries()) {
+        const ok = await fsSetDoc('to_data', nis, { items });
+        if (!ok) cloudOk = false;
+      }
+    }
+    if (data.PILIHAN_PTN_SNBT && Array.isArray(data.PILIHAN_PTN_SNBT)) {
+      save(K_PILIHAN_SNBT, data.PILIHAN_PTN_SNBT);
+      const byNis = new Map<string, PilihanPTNSNBT[]>();
+      data.PILIHAN_PTN_SNBT.forEach((p: PilihanPTNSNBT) => {
+        if (!p.nis) return;
+        const arr = byNis.get(p.nis) || [];
+        arr.push(p);
+        byNis.set(p.nis, arr);
+      });
+      for (const [nis, items] of byNis.entries()) {
+        const ok = await fsSetDoc('pilihan_snbt', nis, { items });
+        if (!ok) cloudOk = false;
+      }
+    }
     if (data.MODUL && Array.isArray(data.MODUL)) {
       save(K_MODUL, data.MODUL);
       for (const m of data.MODUL) {

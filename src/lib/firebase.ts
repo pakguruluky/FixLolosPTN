@@ -1,6 +1,11 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
-import { initializeFirestore, getFirestore } from 'firebase/firestore';
+import {
+  initializeFirestore,
+  getFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+} from 'firebase/firestore';
 
 export const firebaseConfig = {
   apiKey: "AIzaSyA4D8vQMGQmVubXQ5fnz25-LLhPUiyP76U",
@@ -15,11 +20,14 @@ export const firebaseConfig = {
 export const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
 export const auth = getAuth(app);
 
-// Inisialisasi Firestore dengan auto-detect long polling agar stabil di HP & Laptop lintas jaringan
+// Inisialisasi Firestore dengan long-polling & cache multi-tab agar realtime lintas jaringan dan tab
 let firestoreDb;
 try {
   firestoreDb = initializeFirestore(app, {
     experimentalAutoDetectLongPolling: true,
+    localCache: persistentLocalCache({
+      tabManager: persistentMultipleTabManager(),
+    }),
   });
 } catch {
   firestoreDb = getFirestore(app);
