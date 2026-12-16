@@ -13,6 +13,44 @@ import {
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 
+export type FirestoreSyncStatus = 'unknown' | 'connected' | 'permission_denied' | 'offline';
+
+let syncStatus: FirestoreSyncStatus = 'unknown';
+let permissionWarningLogged = false;
+
+export function isPermissionDeniedError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { code?: string; message?: string };
+  return (
+    e.code === 'permission-denied' ||
+    (typeof e.message === 'string' && e.message.toLowerCase().includes('missing or insufficient permissions'))
+  );
+}
+
+function handleFirestoreFail(context: string, err: unknown): void {
+  if (isPermissionDeniedError(err)) {
+    syncStatus = 'permission_denied';
+    if (!permissionWarningLogged) {
+      permissionWarningLogged = true;
+      console.warn(
+        `[Firebase] Akses Firestore (${context}) ditolak oleh Security Rules project "fixlolosptn". Aplikasi berjalan dalam mode penyimpanan lokal. Publikasikan firestore.rules di Firebase Console untuk mengaktifkan sinkronisasi cloud.`
+      );
+    }
+    return;
+  }
+  syncStatus = 'offline';
+  console.warn(`[Firebase] ${context} gagal atau offline:`, err);
+}
+
+export function getFirestoreSyncStatus(): FirestoreSyncStatus {
+  return syncStatus;
+}
+
+export function resetFirestoreSyncStatus(): void {
+  syncStatus = 'unknown';
+  permissionWarningLogged = false;
+}
+
 /**
  * Menyimpan atau memperbarui dokumen di Firestore
  */
@@ -22,10 +60,36 @@ export async function fsSetDoc(colName: string, docId: string, data: any): Promi
     const cleanData = JSON.parse(JSON.stringify(data));
     const ref = doc(db, colName, docId);
     await setDoc(ref, cleanData, { merge: true });
+    syncStatus = 'connected';
     return true;
   } catch (err) {
-    console.error(`[Firebase] Gagal menyimpan ke ${colName}/${docId}:`, err);
-    throw err;
+    handleFirestoreFail(`menyimpan ke ${colName}/${docId}`, err);
+    return false;
+  }
+}
+
+export interface FsDocResult<T> {
+  data: T | null;
+  ok: boolean;
+  permissionDenied: boolean;
+}
+
+/**
+ * Mengambil satu dokumen dari Firestore beserta status baca
+ */
+export async function fsGetDocWithStatus<T>(colName: string, docId: string): Promise<FsDocResult<T>> {
+  try {
+    const ref = doc(db, colName, docId);
+    const snap = await getDoc(ref);
+    syncStatus = 'connected';
+    if (snap.exists()) {
+      return { data: snap.data() as T, ok: true, permissionDenied: false };
+    }
+    return { data: null, ok: true, permissionDenied: false };
+  } catch (err) {
+    const denied = isPermissionDeniedError(err);
+    handleFirestoreFail(`membaca dari ${colName}/${docId}`, err);
+    return { data: null, ok: false, permissionDenied: denied };
   }
 }
 
@@ -33,16 +97,32 @@ export async function fsSetDoc(colName: string, docId: string, data: any): Promi
  * Mengambil satu dokumen dari Firestore
  */
 export async function fsGetDoc<T>(colName: string, docId: string): Promise<T | null> {
+  const res = await fsGetDocWithStatus<T>(colName, docId);
+  return res.data;
+}
+
+export interface FsCollectionResult<T> {
+  items: T[] | null;
+  ok: boolean;
+  permissionDenied: boolean;
+}
+
+/**
+ * Mengambil seluruh dokumen dari sebuah koleksi beserta status baca
+ */
+export async function fsGetCollectionWithStatus<T>(colName: string): Promise<FsCollectionResult<T>> {
   try {
-    const ref = doc(db, colName, docId);
-    const snap = await getDoc(ref);
-    if (snap.exists()) {
-      return snap.data() as T;
+    const colRef = collection(db, colName);
+    const snap = await getDocs(colRef);
+    syncStatus = 'connected';
+    if (!snap.empty) {
+      return { items: snap.docs.map((d) => d.data() as T), ok: true, permissionDenied: false };
     }
-    return null;
+    return { items: [], ok: true, permissionDenied: false };
   } catch (err) {
-    console.warn(`[Firebase] Gagal membaca dari ${colName}/${docId}:`, err);
-    return null;
+    const denied = isPermissionDeniedError(err);
+    handleFirestoreFail(`membaca koleksi ${colName}`, err);
+    return { items: null, ok: false, permissionDenied: denied };
   }
 }
 
@@ -50,17 +130,9 @@ export async function fsGetDoc<T>(colName: string, docId: string): Promise<T | n
  * Mengambil seluruh dokumen dari sebuah koleksi di Firestore
  */
 export async function fsGetCollection<T>(colName: string): Promise<T[] | null> {
-  try {
-    const colRef = collection(db, colName);
-    const snap = await getDocs(colRef);
-    if (!snap.empty) {
-      return snap.docs.map((d) => d.data() as T);
-    }
-    return null;
-  } catch (err) {
-    console.warn(`[Firebase] Gagal membaca koleksi ${colName}:`, err);
-    return null;
-  }
+  const res = await fsGetCollectionWithStatus<T>(colName);
+  if (!res.ok || !res.items || res.items.length === 0) return null;
+  return res.items;
 }
 
 /**
@@ -72,15 +144,16 @@ export function subscribeToCollection<T>(colName: string, callback: (items: T[])
     return onSnapshot(
       colRef,
       (snap) => {
+        syncStatus = 'connected';
         const items = snap.docs.map((d) => d.data() as T);
         callback(items);
       },
       (err) => {
-        console.warn(`[Firebase] Realtime listener error pada koleksi ${colName}:`, err);
+        handleFirestoreFail(`realtime listener ${colName}`, err);
       }
     );
   } catch (err) {
-    console.warn(`[Firebase] Gagal pasang realtime listener ${colName}:`, err);
+    handleFirestoreFail(`pasang realtime listener ${colName}`, err);
     return () => {};
   }
 }
@@ -88,19 +161,22 @@ export function subscribeToCollection<T>(colName: string, callback: (items: T[])
 /**
  * Menghapus satu dokumen dari Firestore
  */
-export async function fsDeleteDoc(colName: string, docId: string): Promise<void> {
+export async function fsDeleteDoc(colName: string, docId: string): Promise<boolean> {
   try {
     const ref = doc(db, colName, docId);
     await deleteDoc(ref);
+    syncStatus = 'connected';
+    return true;
   } catch (err) {
-    console.warn(`[Firebase] Gagal menghapus ${colName}/${docId}:`, err);
+    handleFirestoreFail(`menghapus ${colName}/${docId}`, err);
+    return false;
   }
 }
 
 /**
  * Simpan kumpulan data dokumen secara batch ke Firestore
  */
-export async function fsBatchSet(colName: string, items: Array<{ id: string; data: any }>): Promise<void> {
+export async function fsBatchSet(colName: string, items: Array<{ id: string; data: any }>): Promise<boolean> {
   try {
     const batch = writeBatch(db);
     for (const item of items) {
@@ -109,8 +185,11 @@ export async function fsBatchSet(colName: string, items: Array<{ id: string; dat
       batch.set(ref, cleanData, { merge: true });
     }
     await batch.commit();
+    syncStatus = 'connected';
+    return true;
   } catch (err) {
-    console.warn(`[Firebase] Gagal batch set koleksi ${colName}:`, err);
+    handleFirestoreFail(`batch set koleksi ${colName}`, err);
+    return false;
   }
 }
 
@@ -119,12 +198,14 @@ export async function fsBatchSet(colName: string, items: Array<{ id: string; dat
  */
 export async function checkFirebaseConnection(): Promise<boolean> {
   try {
-    const colRef = collection(db, 'system_health');
+    const colRef = collection(db, 'settings');
     const q = query(colRef, limit(1));
     await getDocs(q);
+    syncStatus = 'connected';
+    permissionWarningLogged = false;
     return true;
   } catch (err) {
-    console.warn('[Firebase] Ping Firestore gagal atau offline:', err);
+    handleFirestoreFail('ping Firestore', err);
     return false;
   }
 }

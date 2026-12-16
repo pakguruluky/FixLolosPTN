@@ -81,7 +81,7 @@ export const SNBTAnalisa: React.FC<SNBTAnalisaProps> = ({ siswa }) => {
   const target710 = toList.map(() => 710);
 
   // Radar values
-  const radarLabels = ['PU', 'PBM', 'PPU', 'PK', 'LBI', 'LBE', 'PM'];
+  const radarLabels = ['PU', 'PBM', 'PPU', 'PK', 'LIP', 'LBE', 'PM'];
   const radarValues = [
     stats.avgSubtes.pu,
     stats.avgSubtes.pbm,

@@ -1,22 +1,16 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
-  TrendingUp,
-  Award,
   BookOpen,
   Compass,
   ArrowRight,
   Clock,
-  Sparkles,
+  Sliders,
+  Lock,
+  MapPin,
   Play,
   Pause,
-  Volume2,
-  Sliders,
-  CheckCircle,
-  Lock,
-  Flame,
-  Zap,
 } from 'lucide-react';
-import { Siswa, AppSettings, Modul } from '../../types';
+import { Siswa, AppSettings, Modul, AkreditasiPTN } from '../../types';
 import {
   getAnalisaLengkap,
   getAnalisaSNBT,
@@ -24,7 +18,8 @@ import {
   getPilihanSNBT,
   getModulSiswa,
 } from '../../services/api';
-import { BarChartSVG, RatioBar6040, RadarChartSVG, ChartJSLine } from '../charts/SVGCharts';
+import { PTN_PETA_DATA } from '../../data/mockPTN';
+import { UTBKProgressChart } from '../charts/UTBKProgressChart';
 
 interface StudentDashboardProps {
   siswa: Siswa;
@@ -49,6 +44,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   // What-If Simulator state
   const [simulasiRapor, setSimulasiRapor] = useState<number>(88.5);
   const [simulasiUTBK, setSimulasiUTBK] = useState<number>(685);
+  const [previewAkreditasi, setPreviewAkreditasi] = useState<'SEMUA' | AkreditasiPTN>('SEMUA');
 
   // Lo-Fi Music Player state
   const [isPlayingLofi, setIsPlayingLofi] = useState<boolean>(false);
@@ -188,6 +184,48 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
   const showSNBP = siswa.pilihan_program === 'SNBP' || siswa.pilihan_program === 'SNBP+SNBT';
   const showSNBT = siswa.pilihan_program === 'SNBT' || siswa.pilihan_program === 'SNBP+SNBT';
+
+  const highestTargetNAM = useMemo(() => {
+    const details = snbtData?.pilihanDetail;
+    if (!Array.isArray(details) || details.length === 0) return 685;
+    const maxTarget = Math.max(...details.map((d: any) => Number(d?.namTarget || 0)));
+    return maxTarget > 0 ? maxTarget : 685;
+  }, [snbtData]);
+
+  const petaPreviewStats = useMemo(() => {
+    const filtered =
+      previewAkreditasi === 'SEMUA'
+        ? PTN_PETA_DATA
+        : PTN_PETA_DATA.filter((item) => item.akreditasi === previewAkreditasi);
+
+    const totalSNBP = filtered.reduce((acc, p) => acc + p.dayaTampungSNBP, 0);
+    const totalSNBT = filtered.reduce((acc, p) => acc + p.dayaTampungSNBT, 0);
+    const provCount = new Set(filtered.map((p) => p.provinsi)).size;
+
+    const regionalSummary = [
+      'Sumatera',
+      'Jawa & Bali',
+      'Kalimantan',
+      'Sulawesi',
+      'Nusa Tenggara, Maluku & Papua',
+    ].map((wilayah) => {
+      const items = filtered.filter((p) => p.wilayah === wilayah);
+      return {
+        wilayah: wilayah === 'Nusa Tenggara, Maluku & Papua' ? 'NTB, NTT, Maluku & Papua' : wilayah,
+        kampus: items.length,
+        kursi: items.reduce((acc, p) => acc + p.dayaTampungSNBP + p.dayaTampungSNBT, 0),
+      };
+    });
+
+    return {
+      kampusCount: filtered.length,
+      provCount,
+      totalSNBP,
+      totalSNBT,
+      totalKursi: totalSNBP + totalSNBT,
+      regionalSummary,
+    };
+  }, [previewAkreditasi]);
 
   return (
     <div className="space-y-6 pb-20">
@@ -494,6 +532,114 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
           </div>
         </div>
       </div>
+
+      {/* ========================================================
+          B2. GRAFIK PROGRES TRY OUT UTBK (RECHARTS)
+          ======================================================== */}
+      <UTBKProgressChart
+        toList={snbtData?.toList || []}
+        stats={snbtData?.stats}
+        targetNAM={highestTargetNAM}
+        onNavigateToTO={showSNBT ? () => onNavigate('snbt_to') : undefined}
+      />
+
+      {/* ========================================================
+          B3. PETA DAYA TAMPUNG PTN NUSANTARA (RINGKASAN INTERAKTIF)
+          ======================================================== */}
+      <section className="neo-card p-5 sm:p-6 bg-emerald-50/50 dark:bg-[#160E2E] space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b-2 border-[#0f172a]/15 dark:border-purple-900/60 pb-4">
+          <div>
+            <div className="text-xs font-bold text-emerald-800 dark:text-emerald-300">
+              Sebaran Daya Tampung Nasional · {petaPreviewStats.provCount} Provinsi
+            </div>
+            <h3 className="text-lg sm:text-xl font-black text-[#0f172a] dark:text-white mt-0.5 flex items-center gap-2">
+              <MapPin className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+              <span>Peta Daya Tampung PTN per Wilayah &amp; Akreditasi</span>
+            </h3>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {(['SEMUA', 'Unggul', 'Baik Sekali', 'Baik'] as Array<'SEMUA' | AkreditasiPTN>).map(
+              (akr) => (
+                <button
+                  key={akr}
+                  type="button"
+                  onClick={() => setPreviewAkreditasi(akr)}
+                  className={`px-3 py-1.5 rounded-xl border-2 border-[#0f172a] text-xs font-black transition-all ${
+                    previewAkreditasi === akr
+                      ? 'bg-emerald-400 text-[#0f172a] shadow-[2px_2px_0px_#0f172a]'
+                      : 'bg-white dark:bg-[#1E1540] text-[#0f172a] dark:text-purple-200 hover:bg-emerald-100'
+                  }`}
+                >
+                  {akr === 'SEMUA' ? 'Semua Akreditasi' : akr}
+                </button>
+              )
+            )}
+            <button
+              type="button"
+              onClick={() => onNavigate('peta_ptn')}
+              className="neo-btn px-4 py-1.5 bg-[#0f172a] hover:bg-purple-800 text-amber-300 text-xs font-black flex items-center gap-1.5"
+            >
+              <span>Buka Peta Interaktif</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch">
+          <div className="md:col-span-4 grid grid-cols-2 md:grid-cols-1 gap-3">
+            <div className="p-3.5 rounded-xl bg-white dark:bg-[#1E1540] border-2 border-[#0f172a]">
+              <div className="text-[11px] font-bold text-slate-600 dark:text-purple-300">
+                Total Kursi SNBP + SNBT
+              </div>
+              <div className="text-2xl font-black font-mono tabular-nums text-[#0f172a] dark:text-white mt-0.5">
+                {petaPreviewStats.totalKursi.toLocaleString('id-ID')}
+              </div>
+              <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 mt-0.5">
+                {petaPreviewStats.kampusCount} PTN di {petaPreviewStats.provCount} provinsi
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-white dark:bg-[#1E1540] border-2 border-[#0f172a] grid grid-cols-2 gap-2">
+              <div>
+                <div className="text-[10px] font-bold text-slate-600 dark:text-purple-300">SNBP</div>
+                <div className="text-base font-black font-mono tabular-nums text-purple-700 dark:text-purple-300">
+                  {petaPreviewStats.totalSNBP.toLocaleString('id-ID')}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] font-bold text-slate-600 dark:text-purple-300">SNBT</div>
+                <div className="text-base font-black font-mono tabular-nums text-rose-600 dark:text-rose-400">
+                  {petaPreviewStats.totalSNBT.toLocaleString('id-ID')}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="md:col-span-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {petaPreviewStats.regionalSummary.map((reg) => (
+              <button
+                key={reg.wilayah}
+                type="button"
+                onClick={() => onNavigate('peta_ptn')}
+                className="text-left p-3.5 rounded-xl bg-white dark:bg-[#1E1540] border-2 border-[#0f172a] hover:bg-amber-100/70 dark:hover:bg-purple-900/40 transition-colors flex flex-col justify-between"
+              >
+                <div className="text-xs font-black text-[#0f172a] dark:text-white">
+                  {reg.wilayah}
+                </div>
+                <div className="mt-2 flex items-baseline justify-between gap-2">
+                  <span className="font-mono font-black text-lg tabular-nums text-purple-700 dark:text-amber-300">
+                    {reg.kursi.toLocaleString('id-ID')}
+                  </span>
+                  <span className="text-[11px] font-bold text-slate-600 dark:text-purple-300">
+                    {reg.kampus} PTN
+                  </span>
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      </section>
 
       {/* ========================================================
           C. INNOVATION WIDGETS (WHAT-IF SIMULATOR & BADGES)

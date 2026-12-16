@@ -271,3 +271,28 @@ export interface PTNSNBTItem {
   peminat: number;
   tier?: 'Tier 1' | 'Tier 2' | 'Tier 3' | 'Tier 4' | 'Vokasi';
 }
+
+export type AkreditasiPTN = 'Unggul' | 'Baik Sekali' | 'Baik';
+export type WilayahPTN =
+  | 'Sumatera'
+  | 'Jawa & Bali'
+  | 'Kalimantan'
+  | 'Sulawesi'
+  | 'Nusa Tenggara, Maluku & Papua';
+
+export interface PTNPetaItem {
+  nama: string;
+  singkatan: string;
+  provinsi: string;
+  wilayah: WilayahPTN;
+  tier: 'Tier 1' | 'Tier 2' | 'Tier 3' | 'Vokasi';
+  akreditasi: AkreditasiPTN;
+  dayaTampungSNBP: number;
+  dayaTampungSNBT: number;
+  peminatTotal: number;
+  jumlahProdi: number;
+  unggulan: string[];
+  deskripsi: string;
+  mapX: number; // 0..1000 SVG coordinate
+  mapY: number; // 0..420 SVG coordinate
+}

@@ -112,7 +112,7 @@ export const SNBTTryOut: React.FC<SNBTTryOutProps> = ({ siswa, onRefreshData }) 
       { name: 'Pemahaman Bacaan & Menulis (PBM)', val: Number(pbm) },
       { name: 'Pengetahuan & Pemahaman Umum (PPU)', val: Number(ppu) },
       { name: 'Pengetahuan Kuantitatif (PK)', val: Number(pk) },
-      { name: 'Literasi Bahasa Indonesia (LBI)', val: Number(lbi) },
+      { name: 'Literasi Ilmu Pengetahuan (LIP)', val: Number(lbi) },
       { name: 'Literasi Bahasa Inggris (LBE)', val: Number(lbe) },
       { name: 'Penalaran Matematika (PM)', val: Number(pm) },
     ];
@@ -339,13 +339,13 @@ export const SNBTTryOut: React.FC<SNBTTryOutProps> = ({ siswa, onRefreshData }) 
               <span className="w-3 h-3 rounded-full bg-rose-600 border border-[#0f172a]" />
               <span>Literasi &amp; Penalaran Matematika — Total Bobot 40%</span>
             </h3>
-            <span className="text-[10px] font-bold text-gray-600 dark:text-rose-300">LBI (13.33%), LBE (13.33%), PM (13.34%) • Rentang 200–1000</span>
+            <span className="text-[10px] font-bold text-gray-600 dark:text-rose-300">LIP (13.33%), LBE (13.33%), PM (13.34%) • Rentang 200–1000</span>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             {[
               {
-                label: 'Literasi Bahasa Indonesia (LBI)',
+                label: 'Literasi Ilmu Pengetahuan (LIP)',
                 val: lbi,
                 set: setLbi,
                 placeholder: '200 - 1000',
@@ -417,7 +417,7 @@ export const SNBTTryOut: React.FC<SNBTTryOutProps> = ({ siswa, onRefreshData }) 
                   <th className="py-2.5 px-2 text-center border-r-2 border-[#0f172a]">PBM</th>
                   <th className="py-2.5 px-2 text-center border-r-2 border-[#0f172a]">PPU</th>
                   <th className="py-2.5 px-2 text-center border-r-2 border-[#0f172a]">PK</th>
-                  <th className="py-2.5 px-2 text-center border-r-2 border-[#0f172a]">LBI</th>
+                  <th className="py-2.5 px-2 text-center border-r-2 border-[#0f172a]">LIP</th>
                   <th className="py-2.5 px-2 text-center border-r-2 border-[#0f172a]">LBE</th>
                   <th className="py-2.5 px-2 text-center border-r-2 border-[#0f172a]">PM</th>
                   <th className="py-2.5 px-3 text-center border-r-2 border-[#0f172a]">TPS (60%)</th>

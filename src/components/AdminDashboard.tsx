@@ -72,9 +72,11 @@ import {
   importFromGoogleSheetsJSON,
   getAnalisaLengkap,
   getAnalisaSNBT,
+  getFirebaseStatus,
+  syncFirebaseInitial,
 } from '../services/api';
 import { checkAkses } from '../lib/calc';
-import { subscribeToCollection } from '../services/firebaseDb';
+import { subscribeToCollection, FirestoreSyncStatus } from '../services/firebaseDb';
 import { SNBPAnalisa } from './student/SNBPAnalisa';
 import { SNBTAnalisa } from './student/SNBTAnalisa';
 
@@ -143,6 +145,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [editingCabang, setEditingCabang] = useState<{ oldName: string; newName: string } | null>(null);
   const [deleteConfirmCabang, setDeleteConfirmCabang] = useState<string | null>(null);
   const [settingsFeedback, setSettingsFeedback] = useState<string | null>(null);
+  const [fbStatus, setFbStatus] = useState<{
+    connected: boolean;
+    permissionDenied: boolean;
+    status: FirestoreSyncStatus;
+    projectId: string;
+  }>({
+    connected: false,
+    permissionDenied: false,
+    status: 'unknown',
+    projectId: 'fixlolosptn',
+  });
+  const [copiedRules, setCopiedRules] = useState(false);
 
   useEffect(() => {
     loadAll();
@@ -178,6 +192,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setCabangList(cab);
     const sett = await getSettings();
     setSettings(sett);
+    const status = await getFirebaseStatus();
+    setFbStatus(status);
   };
 
   // Actions
@@ -374,24 +390,96 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <h2 className="text-xl sm:text-2xl font-black text-[#0f172a] dark:text-white">
                     Ringkasan Eksekutif Bimbingan Belajar
                   </h2>
-                  <span className="neo-badge px-2.5 py-0.5 bg-emerald-300 text-[#0f172a] text-[10px] font-black">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-700 animate-pulse mr-1 inline-block"></span>
-                    Firebase Cloud: fixlolosptn
+                  <span
+                    className={`neo-badge px-2.5 py-0.5 text-[10px] font-black ${
+                      fbStatus.connected
+                        ? 'bg-emerald-300 text-[#0f172a]'
+                        : fbStatus.permissionDenied
+                        ? 'bg-amber-300 text-[#0f172a]'
+                        : 'bg-slate-200 text-[#0f172a]'
+                    }`}
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full mr-1 inline-block ${
+                        fbStatus.connected
+                          ? 'bg-emerald-700 animate-pulse'
+                          : fbStatus.permissionDenied
+                          ? 'bg-rose-600'
+                          : 'bg-slate-600'
+                      }`}
+                    ></span>
+                    {fbStatus.connected
+                      ? `Firebase Cloud: ${fbStatus.projectId}`
+                      : fbStatus.permissionDenied
+                      ? 'Firestore Terkunci (Mode Lokal)'
+                      : 'Firebase Offline (Mode Lokal)'}
                   </span>
                 </div>
                 <p className="text-xs font-bold text-gray-600 dark:text-purple-300 mt-1">
-                  Data statistik real-time persiapan seleksi PTN 2027 tersinkronisasi otomatis dengan Cloud Firestore.
+                  {fbStatus.connected
+                    ? 'Data statistik real-time persiapan seleksi PTN 2027 tersinkronisasi otomatis dengan Cloud Firestore.'
+                    : 'Data tersimpan aman di penyimpanan lokal browser. Aktifkan Firestore Rules untuk sinkronisasi multi-perangkat.'}
                 </p>
               </div>
 
               <button
-                onClick={loadAll}
+                onClick={async () => {
+                  await syncFirebaseInitial();
+                  await loadAll();
+                }}
                 className="neo-btn-sm px-3.5 py-2 bg-white dark:bg-[#181133] text-xs font-black flex items-center gap-1.5 shadow-[2px_2px_0px_#0f172a] self-start sm:self-auto"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 <span>Segarkan Data</span>
               </button>
             </div>
+
+            {fbStatus.permissionDenied && (
+              <div className="neo-card p-4 bg-amber-100 dark:bg-amber-950/50 border-2 border-[#0f172a] shadow-[4px_4px_0px_#0f172a] space-y-2.5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="text-xs font-black text-[#0f172a] dark:text-amber-200">
+                    ⚠️ Sinkronisasi Firebase Cloud ({fbStatus.projectId}) Memerlukan Publikasi Firestore Rules
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      onClick={() => {
+                        const rulesSnippet = `rules_version = '2';\nservice cloud.firestore {\n  match /databases/{database}/documents {\n    match /{document=**} {\n      allow read, write: if true;\n    }\n  }\n}`;
+                        navigator.clipboard.writeText(rulesSnippet);
+                        setCopiedRules(true);
+                        setTimeout(() => setCopiedRules(false), 3000);
+                      }}
+                      className="neo-btn-sm px-3 py-1 bg-white text-[#0f172a] text-[11px] font-black shadow-[2px_2px_0px_#0f172a]"
+                    >
+                      {copiedRules ? '✓ Rules Disalin' : 'Salin firestore.rules'}
+                    </button>
+                    <a
+                      href={`https://console.firebase.google.com/project/${fbStatus.projectId}/firestore/rules`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="neo-btn-sm px-3 py-1 bg-purple-600 text-white text-[11px] font-black shadow-[2px_2px_0px_#0f172a]"
+                    >
+                      Buka Firebase Console Rules
+                    </a>
+                    <button
+                      onClick={async () => {
+                        await syncFirebaseInitial();
+                        await loadAll();
+                      }}
+                      className="neo-btn-sm px-3 py-1 bg-emerald-400 text-[#0f172a] text-[11px] font-black shadow-[2px_2px_0px_#0f172a]"
+                    >
+                      Coba Hubungkan Ulang
+                    </button>
+                  </div>
+                </div>
+                <p className="text-[11px] font-bold text-slate-800 dark:text-amber-100">
+                  Saat ini data tetap tersimpan aman secara lokal, namun Cloud Firestore mengembalikan{' '}
+                  <span className="font-mono">Missing or insufficient permissions</span>. Buka tab{' '}
+                  <strong>Firestore Database → Rules</strong> di Firebase Console project{' '}
+                  <span className="font-mono">{fbStatus.projectId}</span>, tempel isi{' '}
+                  <span className="font-mono">firestore.rules</span>, lalu klik <strong>Publish</strong>.
+                </p>
+              </div>
+            )}
 
             {/* Stats Cards Neo-Brutalism */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
@@ -1082,7 +1170,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <button
                   onClick={async () => {
                     if (!sheetsJSON.trim()) {
-                      alert('Tempel teks JSON pada kotak di bawah terlebih dahulu.');
+                      setSheetsMsg('Tempel teks JSON pada kotak di bawah terlebih dahulu.');
                       return;
                     }
                     const res = await importFromGoogleSheetsJSON(sheetsJSON);

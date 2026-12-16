@@ -46,14 +46,17 @@ Seluruh data siswa, nilai rapor, TKA, prestasi, try out SNBT, pilihan PTN, dan p
 - **Autentikasi & Database**: Cloud Firestore dengan konfigurasi long-polling otomatis untuk kestabilan di seluruh perangkat (Mobile & Desktop).
 - **Offline / Local Backup**: Aplikasi juga menyinkronkan data secara reaktif ke LocalStorage sehingga aplikasi tetap cepat dan responsif tanpa lag jaringan.
 
-Jika ingin deploy ke Firebase Hosting:
+Jika ingin deploy Firestore Rules atau Firebase Hosting:
 ```bash
 npm install -g firebase-tools
 firebase login
 firebase use fixlolosptn
+firebase deploy --only firestore:rules
 npm run build
 firebase deploy
 ```
+
+> **Catatan Permission Firestore**: Jika muncul `Missing or insufficient permissions`, pastikan aturan pada `firestore.rules` sudah dipublikasikan melalui `firebase deploy --only firestore:rules` atau langsung pada **Firebase Console → Firestore Database → Rules → Publish**.
 
 ---
 

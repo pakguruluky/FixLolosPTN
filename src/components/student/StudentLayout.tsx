@@ -12,9 +12,8 @@ import {
   Sun,
   Menu,
   X,
-  RefreshCw,
+  MapPin,
   Clock,
-  ShieldAlert,
 } from 'lucide-react';
 import { Siswa, AppSettings } from '../../types';
 import { checkAkses } from '../../lib/calc';
@@ -30,6 +29,7 @@ import { SNBTPilihan } from './SNBTPilihan';
 import { SNBTAnalisa } from './SNBTAnalisa';
 import { ModulViewer } from './ModulViewer';
 import { StudentProfile } from './StudentProfile';
+import { PetaDayaTampungPTN } from './PetaDayaTampungPTN';
 
 interface StudentLayoutProps {
   siswa: Siswa;
@@ -99,6 +99,7 @@ export const StudentLayout: React.FC<StudentLayoutProps> = ({
       : []),
 
     // Umum
+    { id: 'peta_ptn', label: 'Peta Daya Tampung PTN', icon: MapPin, section: 'umum' },
     { id: 'modul', label: 'Modul Belajar', icon: BookOpen, section: 'umum' },
     { id: 'profile', label: 'Profil Siswa', icon: User, section: 'umum' },
   ];
@@ -325,6 +326,9 @@ export const StudentLayout: React.FC<StudentLayoutProps> = ({
           {activeTab === 'snbt_pilihan' && <SNBTPilihan siswa={siswa} />}
           {activeTab === 'snbt_analisa' && <SNBTAnalisa siswa={siswa} />}
 
+          {activeTab === 'peta_ptn' && (
+            <PetaDayaTampungPTN defaultProvinsi={siswa.provinsi_sekolah} />
+          )}
           {activeTab === 'modul' && <ModulViewer siswa={siswa} />}
           {activeTab === 'profile' && (
             <StudentProfile siswa={siswa} onProfileUpdated={(up) => setSiswa(up)} />

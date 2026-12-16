@@ -1820,7 +1820,7 @@ export const SUBTES_NAMES: Record<keyof typeof BOBOT_SNBT, { nama: string; grup:
   pbm: { nama: 'Pemahaman Bacaan & Menulis (PBM)', grup: 'TPS' },
   ppu: { nama: 'Pengetahuan & Pemahaman Umum (PPU)', grup: 'TPS' },
   pk: { nama: 'Pengetahuan Kuantitatif (PK)', grup: 'TPS' },
-  lbi: { nama: 'Literasi Bahasa Indonesia (LBI)', grup: 'Literasi' },
+  lbi: { nama: 'Literasi Ilmu Pengetahuan (LIP)', grup: 'Literasi' },
   lbe: { nama: 'Literasi Bahasa Inggris (LBE)', grup: 'Literasi' },
   pm: { nama: 'Penalaran Matematika (PM)', grup: 'Literasi' },
 };
@@ -2706,7 +2706,7 @@ export function generateKesimpulanStrategiSNBP(
       prioritas: 'Sedang' as const,
       poinAksi: [
         'SNBP memiliki kuota terbatas (rata-rata 20-30% per prodi), sehingga persaingan bersifat kuota sekolah.',
-        'Mulai cicil latihan soal TPS (Tes Potensi Skolastik) dan Literasi Bahasa Indonesia/Inggris & Penalaran Matematika.',
+        'Mulai cicil latihan soal TPS (Tes Potensi Skolastik) dan Literasi Ilmu Pengetahuan, Literasi Bahasa Inggris & Penalaran Matematika.',
         'Ikuti agenda Try Out SNBT berkala di bimbel/sekolah untuk memetakan skor UTBK riil.',
       ],
     },
@@ -2827,7 +2827,7 @@ export function generateKesimpulanStrategiSNBT(
       prioritas: 'Sedang' as const,
       poinAksi: [
         'Lakukan Try Out dengan sistem timer ketat per subtes tanpa jeda interupsi.',
-        'Terapkan teknik skimming teks panjang pada Literasi Bahasa Indonesia dan Bahasa Inggris.',
+        'Terapkan teknik skimming teks panjang pada Literasi Ilmu Pengetahuan dan Literasi Bahasa Inggris.',
         'Evaluasi lembar pembahasan setiap usai Try Out dan buat catatan rumus ringkas.',
       ],
     },

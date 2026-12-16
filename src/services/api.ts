@@ -56,9 +56,14 @@ import {
 import {
   fsSetDoc,
   fsGetDoc,
+  fsGetDocWithStatus,
   fsGetCollection,
+  fsGetCollectionWithStatus,
   fsDeleteDoc,
   checkFirebaseConnection,
+  getFirestoreSyncStatus,
+  resetFirestoreSyncStatus,
+  FirestoreSyncStatus,
 } from './firebaseDb';
 
 // Helper storage keys
@@ -159,32 +164,42 @@ export function initDB(): void {
 export async function syncFirebaseInitial(): Promise<void> {
   try {
     // 1. Sinkronisasi Settings
-    const cloudSettings = await fsGetDoc<AppSettings>('settings', 'app_settings');
-    if (cloudSettings) {
-      save(K_SETTINGS, cloudSettings);
+    const settingsRes = await fsGetDocWithStatus<AppSettings>('settings', 'app_settings');
+    if (!settingsRes.ok) {
+      // Jangan mencoba menulis ke Firestore jika koneksi offline atau akses ditolak Security Rules
+      return;
+    }
+
+    if (settingsRes.data) {
+      const normalized = { ...settingsRes.data };
+      if (normalized.NAMA_LEMBAGA === 'Bimbel Prestasi Indonesia' || !normalized.NAMA_LEMBAGA) {
+        normalized.NAMA_LEMBAGA = 'FixLolosPTN';
+      }
+      save(K_SETTINGS, normalized);
     } else {
       const localSettings = load<AppSettings>(K_SETTINGS, DEFAULT_SETTINGS);
       await fsSetDoc('settings', 'app_settings', localSettings);
     }
 
     // 2. Sinkronisasi Siswa Nyata dari Cloud Firestore
-    const cloudSiswa = await fsGetCollection<Siswa>('siswa');
-    if (cloudSiswa) {
-      // Filter agar tidak ada record demo lama
-      const realSiswa = cloudSiswa.filter(
+    const siswaRes = await fsGetCollectionWithStatus<Siswa>('siswa');
+    if (siswaRes.ok && siswaRes.items && siswaRes.items.length > 0) {
+      const realSiswa = siswaRes.items.filter(
         (s) => !['USR2027001', 'USR2027002', 'USR2027003'].includes(s.nis)
       );
       save(K_SISWA, realSiswa);
     }
 
     // 3. Sinkronisasi Modul
-    const cloudModul = await fsGetCollection<Modul>('modul');
-    if (cloudModul && cloudModul.length > 0) {
-      save(K_MODUL, cloudModul);
-    } else {
-      const localModul = load<Modul[]>(K_MODUL, SAMPLE_MODUL);
-      for (const m of localModul) {
-        await fsSetDoc('modul', m.id, m);
+    const modulRes = await fsGetCollectionWithStatus<Modul>('modul');
+    if (modulRes.ok) {
+      if (modulRes.items && modulRes.items.length > 0) {
+        save(K_MODUL, modulRes.items);
+      } else {
+        const localModul = load<Modul[]>(K_MODUL, SAMPLE_MODUL);
+        for (const m of localModul) {
+          await fsSetDoc('modul', m.id, m);
+        }
       }
     }
   } catch (err) {
@@ -192,9 +207,21 @@ export async function syncFirebaseInitial(): Promise<void> {
   }
 }
 
-export async function getFirebaseStatus(): Promise<{ connected: boolean; projectId: string }> {
+export async function getFirebaseStatus(): Promise<{
+  connected: boolean;
+  permissionDenied: boolean;
+  status: FirestoreSyncStatus;
+  projectId: string;
+}> {
+  resetFirestoreSyncStatus();
   const connected = await checkFirebaseConnection();
-  return { connected, projectId: 'fixlolosptn' };
+  const status = getFirestoreSyncStatus();
+  return {
+    connected,
+    permissionDenied: status === 'permission_denied',
+    status,
+    projectId: 'fixlolosptn',
+  };
 }
 
 // Format tanggal WIB
@@ -1548,10 +1575,14 @@ export function exportToGoogleSheetsJSON(): string {
 export async function importFromGoogleSheetsJSON(jsonStr: string): Promise<{ success: boolean; message: string }> {
   try {
     const data = JSON.parse(jsonStr);
+    let cloudOk = true;
     if (data.SISWA && Array.isArray(data.SISWA)) {
       save(K_SISWA, data.SISWA);
       for (const s of data.SISWA) {
-        if (s.nis) await fsSetDoc('siswa', s.nis, s);
+        if (s.nis) {
+          const ok = await fsSetDoc('siswa', s.nis, s);
+          if (!ok) cloudOk = false;
+        }
       }
     }
     if (data.NILAI_RAPOR && Array.isArray(data.NILAI_RAPOR)) save(K_RAPOR, data.NILAI_RAPOR);
@@ -1564,14 +1595,23 @@ export async function importFromGoogleSheetsJSON(jsonStr: string): Promise<{ suc
     if (data.MODUL && Array.isArray(data.MODUL)) {
       save(K_MODUL, data.MODUL);
       for (const m of data.MODUL) {
-        if (m.id) await fsSetDoc('modul', m.id, m);
+        if (m.id) {
+          const ok = await fsSetDoc('modul', m.id, m);
+          if (!ok) cloudOk = false;
+        }
       }
     }
     if (data.SETTINGS) {
       save(K_SETTINGS, data.SETTINGS);
-      await fsSetDoc('settings', 'app_settings', data.SETTINGS);
+      const ok = await fsSetDoc('settings', 'app_settings', data.SETTINGS);
+      if (!ok) cloudOk = false;
     }
-    return { success: true, message: 'Sinkronisasi data Google Sheets & Firebase berhasil!' };
+    return {
+      success: true,
+      message: cloudOk
+        ? 'Sinkronisasi data Google Sheets & Firebase berhasil!'
+        : 'Data tersimpan di browser lokal (sinkronisasi Firebase menunggu Firestore Rules dipublikasikan).',
+    };
   } catch (e) {
     return { success: false, message: `Format data tidak valid: ${(e as Error).message}` };
   }

@@ -214,7 +214,7 @@ export const RadarChartSVG: React.FC<RadarChartProps> = ({
     .join(' ');
 
   // TPS subtes: PU, PBM, PPU, PK (idx 0..3) -> Ungu (#7C3AED)
-  // Literasi subtes: LBI, LBE, PM (idx 4..6) -> Merah (#DC2626)
+  // Literasi subtes: LIP, LBE, PM (idx 4..6) -> Merah (#DC2626)
   return (
     <div className="w-full bg-white dark:bg-[#160E2E] p-4 rounded-xl border border-purple-100 dark:border-purple-950/40 flex flex-col items-center">
       {title && <h4 className="text-sm font-bold text-gray-800 dark:text-purple-100 mb-2 w-full text-left">{title}</h4>}
@@ -334,7 +334,7 @@ export const RatioBar6040: React.FC<{
       </div>
       <div className="flex justify-between text-[10px] text-gray-500 dark:text-purple-300/70 mt-1.5">
         <span>PU, PBM, PPU, PK (@15%)</span>
-        <span>LBI, LBE, PM (@13.33%)</span>
+        <span>LIP, LBE, PM (@13.33%)</span>
       </div>
     </div>
   );
